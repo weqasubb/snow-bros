@@ -53,13 +53,35 @@ function safeServe(baseDir, relPath, res) {
   });
 }
 
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('[unhandledRejection]', err);
+});
+
 const server = http.createServer((req, res) => {
-  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const pathname = reqUrl.pathname;
+  let pathname = '/';
+  try {
+    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    pathname = reqUrl.pathname;
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
 
   if (pathname === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ ok: true, ...roomManager.getStats() }));
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    res.end(JSON.stringify({ ok: true, uptime: Math.round(process.uptime()), ...roomManager.getStats() }));
     return;
   }
 
@@ -73,6 +95,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket) => {
+  socket.on('error', () => {});
   const ws = acceptWebSocketUpgrade(req, socket);
   if (!ws) return;
   wsClients.add(ws);

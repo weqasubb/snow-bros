@@ -132,7 +132,13 @@ class GameRoom {
     if (this.destroyed) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this._tick();
+      try {
+        this._tick();
+      } catch (err) {
+        console.error(`[Room ${this.code} tick error]`, err);
+        this.accumulator = 0;
+        if (!this.destroyed) this._scheduleTick(SIM_TICK_MS);
+      }
     }, Math.max(1, Math.round(delayMs)));
   }
 
