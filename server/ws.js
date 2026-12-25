@@ -3,6 +3,27 @@ import crypto from 'crypto';
 import { EventEmitter } from 'events';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const CONGESTED_BYTES = 32 * 1024;
+
+export function encodeTextFrame(str) {
+  const payloadLen = Buffer.byteLength(str, 'utf8');
+  let headerLen = 2;
+  if (payloadLen >= 65536) headerLen = 10;
+  else if (payloadLen >= 126) headerLen = 4;
+  const frame = Buffer.allocUnsafe(headerLen + payloadLen);
+  frame[0] = 0x81; // FIN + text frame
+  if (payloadLen < 126) {
+    frame[1] = payloadLen;
+  } else if (payloadLen < 65536) {
+    frame[1] = 126;
+    frame.writeUInt16BE(payloadLen, 2);
+  } else {
+    frame[1] = 127;
+    frame.writeBigUInt64BE(BigInt(payloadLen), 2);
+  }
+  frame.write(str, headerLen, payloadLen, 'utf8');
+  return frame;
+}
 
 export class WebSocketClient extends EventEmitter {
   constructor(socket) {
@@ -11,12 +32,18 @@ export class WebSocketClient extends EventEmitter {
     this.buffer = Buffer.alloc(0);
     this.closed = false;
     this.alive = true;
+    this.compactV2 = false;
 
     socket.setNoDelay(true);
+    socket.setKeepAlive?.(true, 10000);
     socket.on('data', (chunk) => this._onData(chunk));
     socket.on('close', () => this._cleanup());
     socket.on('error', () => this._cleanup());
     socket.on('end', () => this._cleanup());
+  }
+
+  isCongested() {
+    return this.socket.writableLength > CONGESTED_BYTES;
   }
 
   _cleanup() {
@@ -26,7 +53,7 @@ export class WebSocketClient extends EventEmitter {
   }
 
   _onData(chunk) {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
+    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     while (this.buffer.length >= 2) {
       const b0 = this.buffer[0];
       const b1 = this.buffer[1];
@@ -87,31 +114,39 @@ export class WebSocketClient extends EventEmitter {
     }
   }
 
-  _sendFrame(opcode, data) {
+  _sendRaw(buf) {
     if (this.closed || this.socket.destroyed) return;
-    const payload = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
-    const len = payload.length;
-    let header;
-    if (len < 126) {
-      header = Buffer.alloc(2);
-      header[0] = 0x80 | opcode;
-      header[1] = len;
-    } else if (len < 65536) {
-      header = Buffer.alloc(4);
-      header[0] = 0x80 | opcode;
-      header[1] = 126;
-      header.writeUInt16BE(len, 2);
-    } else {
-      header = Buffer.alloc(10);
-      header[0] = 0x80 | opcode;
-      header[1] = 127;
-      header.writeBigUInt64BE(BigInt(len), 2);
-    }
     try {
-      this.socket.write(Buffer.concat([header, payload]));
+      this.socket.write(buf);
     } catch {
       this._cleanup();
     }
+  }
+
+  _sendFrame(opcode, data) {
+    if (this.closed || this.socket.destroyed) return;
+    if (opcode === 0x1 && typeof data === 'string') {
+      this._sendRaw(encodeTextFrame(data));
+      return;
+    }
+    const payload = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    const len = payload.length;
+    let headerLen = 2;
+    if (len >= 65536) headerLen = 10;
+    else if (len >= 126) headerLen = 4;
+    const frame = Buffer.allocUnsafe(headerLen + len);
+    frame[0] = 0x80 | opcode;
+    if (len < 126) {
+      frame[1] = len;
+    } else if (len < 65536) {
+      frame[1] = 126;
+      frame.writeUInt16BE(len, 2);
+    } else {
+      frame[1] = 127;
+      frame.writeBigUInt64BE(BigInt(len), 2);
+    }
+    payload.copy(frame, headerLen);
+    this._sendRaw(frame);
   }
 
   sendJSON(obj) {

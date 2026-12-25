@@ -2,9 +2,13 @@
 import crypto from 'crypto';
 import { SnowBrosEngine } from '../shared/engine.js';
 import { FIXED_DT } from '../shared/constants.js';
+import { decodeInput, packSnapshot } from '../shared/netpack.js';
+import { encodeTextFrame } from './ws.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const RECONNECT_GRACE_MS = 45000;
+const SIM_TICK_MS = 1000 / 60;
+const BROADCAST_INTERVAL_MS = 33.3; // Steady ~30Hz (no event-burst bufferbloat!)
 
 function generateCode(existing) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -26,14 +30,15 @@ class GameRoom {
     this.code = code;
     this.isPrivate = isPrivate;
     this.onEmpty = onEmpty;
-    this.slots = [null, null]; // { token, name, ws, disconnectedAt }
+    this.slots = [null, null]; // { token, name, ws, disconnectedAt, lastSeq }
     this.started = false;
-    this.engine = new SnowBrosEngine({ coOp: true, startStage: 1 });
+    this.engine = new SnowBrosEngine({ coOp: true, startStage: 1, noHitstop: true });
     this.pendingEvents = [];
     this.accumulator = 0;
-    this.lastTime = Date.now();
-    this.snapshotTick = 0;
-    this.interval = null;
+    this.lastTime = performance.now();
+    this.lastBroadcastAt = 0;
+    this.nextTickAt = 0;
+    this.timer = null;
     this.destroyed = false;
   }
 
@@ -67,6 +72,7 @@ class GameRoom {
       name: (name || (freeIdx === 0 ? 'NICK' : 'TOM')).slice(0, 10).toUpperCase(),
       ws,
       disconnectedAt: null,
+      lastSeq: 0,
     };
     if (this.engine.players[freeIdx]) {
       this.engine.players[freeIdx].name = this.slots[freeIdx].name;
@@ -109,20 +115,31 @@ class GameRoom {
       }
     });
     this.started = true;
-    this.lastTime = Date.now();
+    this.lastTime = performance.now();
+    this.lastBroadcastAt = this.lastTime;
+    this.nextTickAt = this.lastTime + SIM_TICK_MS;
     this.accumulator = 0;
     this.pendingEvents = [];
 
-    if (!this.interval) {
-      this.interval = setInterval(() => this._tick(), 16);
+    if (!this.timer) {
+      this._scheduleTick(SIM_TICK_MS);
     }
     this.broadcastRoomState();
     this.broadcast({ type: 'started', stage, state: this.engine.getSnapshot(), events: this.engine.consumeEvents() });
   }
 
+  _scheduleTick(delayMs) {
+    if (this.destroyed) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this._tick();
+    }, Math.max(1, Math.round(delayMs)));
+  }
+
   _tick() {
     if (this.destroyed) return;
-    const now = Date.now();
+    const now = performance.now();
+    const wallNow = Date.now();
     const dt = Math.min(0.1, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
@@ -130,7 +147,7 @@ class GameRoom {
     let anyExpired = false;
     for (let i = 0; i < 2; i++) {
       const s = this.slots[i];
-      if (s && !s.ws && s.disconnectedAt && now - s.disconnectedAt > RECONNECT_GRACE_MS) {
+      if (s && !s.ws && s.disconnectedAt && wallNow - s.disconnectedAt > RECONNECT_GRACE_MS) {
         this.slots[i] = null;
         anyExpired = true;
       }
@@ -138,7 +155,11 @@ class GameRoom {
     if (anyExpired) this.broadcastRoomState();
 
     if (this.getPlayerCount(false) === 0) {
-      if (this.getPlayerCount(true) === 0) this.destroy();
+      if (this.getPlayerCount(true) === 0) {
+        this.destroy();
+        return;
+      }
+      this._scheduleTick(250);
       return;
     }
 
@@ -154,18 +175,62 @@ class GameRoom {
       }
     }
 
-    this.snapshotTick += 1;
-    // Broadcast at ~30Hz (every 2nd 16ms tick) for smooth online play & low mobile bandwidth
-    if (this.snapshotTick % 2 === 0 || this.pendingEvents.length > 0) {
+    // Steady ~30Hz broadcast prevents TCP bufferbloat & keeps ping low on mobile!
+    if (now - this.lastBroadcastAt >= BROADCAST_INTERVAL_MS) {
+      this.lastBroadcastAt = now;
       const events = this.pendingEvents;
-      this.pendingEvents = [];
-      this.broadcast({
-        type: 'state',
-        pausedForReconnect: waitingReconnect,
-        state: this.engine.getSnapshot(),
-        events,
-      });
+      const snap = this.engine.getSnapshot();
+      const hasV1 = this.slots.some((s) => s && s.ws && !s.ws.closed && !s.ws.compactV2);
+      const hasV2 = this.slots.some((s) => s && s.ws && !s.ws.closed && s.ws.compactV2);
+
+      let frameV1 = null;
+      let packed = null;
+      if (hasV1) {
+        frameV1 = encodeTextFrame(
+          JSON.stringify({
+            type: 'state',
+            pausedForReconnect: waitingReconnect,
+            state: snap,
+            events,
+          }),
+        );
+      }
+      if (hasV2) {
+        packed = packSnapshot(snap);
+      }
+
+      let deliveredAny = false;
+      for (let i = 0; i < 2; i++) {
+        const s = this.slots[i];
+        if (!s || !s.ws || s.ws.closed) continue;
+        // Backpressure guard: drop non-event routine state frame on backed-up sockets
+        // so slow mobile connections don't accumulate seconds of lag/high ping.
+        if (s.ws.isCongested() && events.length === 0) continue;
+        if (s.ws.compactV2) {
+          const frame = encodeTextFrame(
+            JSON.stringify({
+              t: 's',
+              p: waitingReconnect ? 1 : 0,
+              d: packed,
+              e: events.length ? events : 0,
+              a: s.lastSeq || 0,
+            }),
+          );
+          s.ws._sendRaw(frame);
+        } else if (frameV1) {
+          s.ws._sendRaw(frameV1);
+        }
+        deliveredAny = true;
+      }
+      if (deliveredAny || this.pendingEvents.length > 64) {
+        this.pendingEvents = [];
+      }
     }
+
+    // Drift-compensated next tick
+    this.nextTickAt += SIM_TICK_MS;
+    if (this.nextTickAt < now) this.nextTickAt = now + SIM_TICK_MS;
+    this._scheduleTick(this.nextTickAt - performance.now());
   }
 
   getRoomInfo() {
@@ -190,10 +255,10 @@ class GameRoom {
   }
 
   broadcast(msg) {
-    const raw = JSON.stringify(msg);
+    const frame = encodeTextFrame(JSON.stringify(msg));
     for (const s of this.slots) {
       if (s && s.ws && !s.ws.closed) {
-        s.ws._sendFrame(0x1, raw);
+        s.ws._sendRaw(frame);
       }
     }
   }
@@ -201,9 +266,9 @@ class GameRoom {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    if (this.interval) {
-      clearInterval(this.interval);
-      this.interval = null;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
     }
     this.onEmpty(this.code);
   }
@@ -229,7 +294,7 @@ export class RoomManager {
   }
 
   attach(ws) {
-    ws.sendJSON({ type: 'welcome', stats: this.getStats() });
+    ws.sendJSON({ type: 'welcome', v: 2, stats: this.getStats() });
 
     ws.on('message', (raw) => {
       let msg;
@@ -238,7 +303,17 @@ export class RoomManager {
       } catch {
         return;
       }
-      if (!msg || typeof msg.type !== 'string') return;
+      if (!msg) return;
+      // Fast path: ultra-compact v2 bitmask input packet { t: 'i', m, q }
+      if (msg.t === 'i') {
+        const meta = this.clientMeta.get(ws);
+        if (!meta || !meta.room || !meta.room.started) return;
+        const slot = meta.room.slots[meta.slot];
+        if (slot && typeof msg.q === 'number') slot.lastSeq = msg.q;
+        meta.room.engine.setInput(meta.slot, decodeInput(msg.m));
+        return;
+      }
+      if (typeof msg.type !== 'string') return;
       this.handleMessage(ws, msg);
     });
 
@@ -275,6 +350,14 @@ export class RoomManager {
 
   handleMessage(ws, msg) {
     switch (msg.type) {
+      case 'hello': {
+        if (msg.v === 2) {
+          ws.compactV2 = true;
+          ws.sendJSON({ type: 'hello_ack', v: 2 });
+        }
+        break;
+      }
+
       case 'ping': {
         ws.sendJSON({ type: 'pong', t: msg.t || Date.now() });
         break;

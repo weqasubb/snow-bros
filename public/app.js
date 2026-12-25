@@ -1,6 +1,14 @@
-// Main client controller wiring SnowBrosEngine, Renderer, Audio, Input & Online Co-op
-import { FIXED_DT, TOTAL_STAGES } from '../shared/constants.js';
-import { STAGES } from '../shared/stages.js';
+// Main client controller wiring SnowBrosEngine, Renderer, Audio, Low-Latency Touch,
+// Online Co-op Snapshot Interpolation & Local Player Prediction
+import {
+  FIXED_DT,
+  TOTAL_STAGES,
+  ARENA_LEFT,
+  ARENA_RIGHT,
+  ARENA_BOTTOM,
+  PHYSICS,
+} from '../shared/constants.js';
+import { STAGES, getStage } from '../shared/stages.js';
 import { SnowBrosEngine } from '../shared/engine.js';
 import { ArcadeRenderer } from './renderer.js';
 import { getSprites } from './sprites.js';
@@ -57,19 +65,51 @@ function populateStages(sel) {
 populateStages($('stageSelect'));
 populateStages($('onlineStageSelect'));
 
+// Screen mode (WIDE / CLASSIC 4:3) persisted
+let screenMode = localStorage.getItem('snow_screen_mode') === 'classic' ? 'classic' : 'wide';
+function applyScreenMode() {
+  appEl.classList.toggle('screen-wide', screenMode === 'wide');
+  appEl.classList.toggle('screen-classic', screenMode === 'classic');
+  $('btnScreenSize').textContent = screenMode === 'wide' ? 'WIDE' : '4:3';
+  invalidateTouchRects();
+}
+applyScreenMode();
+
 // App state
 let mode = 'menu'; // 'menu' | 'solo' | 'online'
 let paused = false;
 let localEngine = new SnowBrosEngine({ coOp: false, startStage: 1 });
 let demoEngine = new SnowBrosEngine({ coOp: true, startStage: 1 });
-let latestOnlineSnap = null;
-let lastSentInput = '';
+
+// Online interpolation & local prediction state
+let prevOnlineSnap = null;
+let currOnlineSnap = null;
+let snapRecvAt = 0;
+let snapInterval = 34; // ms, dynamically smoothed to match actual server arrival rate
+let pausedForReconnect = false;
+const pred = {
+  active: false,
+  stageNum: -1,
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  dir: 1,
+  grounded: true,
+  coyote: 0,
+  jumpBuf: 0,
+  prevJump: false,
+  walkPhase: 0,
+  throwAnim: 0,
+  red: false,
+  green: false,
+};
 
 // Touch auto-detect
 const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 if (isTouchDevice) appEl.classList.add('show-touch');
 
-// Shared input state (includes up/down for Green Potion free-flying snowman!)
+// Shared input state
 const keys = { left: false, right: false, up: false, down: false, jump: false, attack: false };
 
 function setMode(next) {
@@ -79,6 +119,7 @@ function setMode(next) {
   appEl.classList.toggle('mode-menu', next === 'menu');
   $('btnPause').hidden = next === 'menu';
   $('netStatusBadge').hidden = next !== 'online';
+  invalidateTouchRects();
 }
 
 function showOverlay(id) {
@@ -94,6 +135,231 @@ function showError(msg) {
   el.hidden = !msg;
 }
 
+function resetOnlineSmoothing(snap, recvAt = performance.now()) {
+  prevOnlineSnap = snap;
+  currOnlineSnap = snap;
+  snapRecvAt = recvAt;
+  snapInterval = 34;
+  pred.active = false;
+  if (snap) syncLocalPredFromSnap(snap, true);
+}
+
+function syncLocalPredFromSnap(snap, hard = false) {
+  const slot = net.slot;
+  if (slot < 0 || !snap || !snap.players) return;
+  const p = snap.players[slot];
+  if (!p || !p.alive || p.trapped || snap.phase !== 'playing' || pausedForReconnect) {
+    pred.active = false;
+    return;
+  }
+  const stageChanged = pred.stageNum !== snap.stageNum;
+  const dist = Math.hypot(p.x - pred.x, p.y - pred.y);
+  pred.red = p.red;
+  pred.green = p.green;
+  if (hard || !pred.active || stageChanged || dist > 30) {
+    pred.active = true;
+    pred.stageNum = snap.stageNum;
+    pred.x = p.x;
+    pred.y = p.y;
+    pred.vx = 0;
+    pred.vy = 0;
+    pred.dir = p.dir;
+    pred.grounded = p.grounded;
+    pred.coyote = p.grounded ? 0.08 : 0;
+    pred.walkPhase = p.walkPhase;
+    pred.throwAnim = p.throwAnim;
+  } else {
+    // Gentle drift reconciliation — never fights your thumb with sudden rubberbanding!
+    pred.x += (p.x - pred.x) * 0.22;
+    pred.y += (p.y - pred.y) * 0.22;
+    if (p.grounded && !keys.jump) {
+      pred.grounded = true;
+      pred.vy = 0;
+    }
+  }
+}
+
+function stepLocalPrediction(dt) {
+  if (!pred.active || !currOnlineSnap || currOnlineSnap.phase !== 'playing' || pausedForReconnect) return;
+  const stage = getStage(currOnlineSnap.stageNum);
+  const w = PHYSICS.PLAYER_WIDTH;
+  const h = PHYSICS.PLAYER_HEIGHT;
+  const justJump = keys.jump && !pred.prevJump;
+  pred.prevJump = keys.jump;
+
+  if (justJump) pred.jumpBuf = 0.11;
+  else pred.jumpBuf = Math.max(0, pred.jumpBuf - dt);
+
+  const moveX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  const speed = pred.red || pred.green ? PHYSICS.PLAYER_FAST_SPEED : PHYSICS.PLAYER_SPEED;
+  if (moveX !== 0) {
+    pred.dir = moveX;
+    pred.vx = moveX * speed;
+    pred.walkPhase += dt * (pred.red ? 15 : 11);
+  } else {
+    pred.vx = 0;
+    pred.walkPhase = 0;
+  }
+
+  if (pred.throwAnim > 0) pred.throwAnim = Math.max(0, pred.throwAnim - dt);
+  if (keys.attack && pred.throwAnim <= 0) pred.throwAnim = 0.14;
+
+  const prevX = pred.x;
+  const prevY = pred.y;
+
+  if (pred.green) {
+    const moveY = (keys.down ? 1 : 0) - ((keys.up || keys.jump) ? 1 : 0);
+    pred.vy = moveY !== 0 ? moveY * 112 : -6;
+    pred.x += pred.vx * dt;
+    resolveWallsPred(pred, prevX, w * 0.56, h, stage.walls);
+    pred.y = Math.max(50, Math.min(ARENA_BOTTOM, pred.y + pred.vy * dt));
+    pred.grounded = pred.y >= ARENA_BOTTOM;
+    return;
+  }
+
+  if (pred.grounded) pred.coyote = 0.08;
+  else pred.coyote = Math.max(0, pred.coyote - dt);
+
+  if (pred.jumpBuf > 0 && pred.coyote > 0) {
+    pred.vy = pred.red ? PHYSICS.PLAYER_FAST_JUMP_VEL : PHYSICS.PLAYER_JUMP_VEL;
+    pred.grounded = false;
+    pred.coyote = 0;
+    pred.jumpBuf = 0;
+  }
+
+  pred.x += pred.vx * dt;
+  resolveWallsPred(pred, prevX, w * 0.46, h, stage.walls);
+
+  pred.vy = Math.min(PHYSICS.MAX_FALL, pred.vy + PHYSICS.GRAVITY * dt);
+  pred.y += pred.vy * dt;
+
+  pred.grounded = false;
+  if (pred.y >= ARENA_BOTTOM) {
+    pred.y = ARENA_BOTTOM;
+    pred.vy = 0;
+    pred.grounded = true;
+  } else if (pred.vy >= 0) {
+    const halfW = w * 0.42;
+    for (let i = 0; i < stage.ledges.length; i++) {
+      const l = stage.ledges[i];
+      if (pred.x + halfW > l.x + 1 && pred.x - halfW < l.x + l.w - 1 && prevY <= l.y + 4 && pred.y >= l.y) {
+        pred.y = l.y;
+        pred.vy = 0;
+        pred.grounded = true;
+        break;
+      }
+    }
+  }
+}
+
+function resolveWallsPred(ent, prevX, halfW, entH, walls) {
+  if (ent.x - halfW < ARENA_LEFT) {
+    ent.x = ARENA_LEFT + halfW;
+    return;
+  }
+  if (ent.x + halfW > ARENA_RIGHT) {
+    ent.x = ARENA_RIGHT - halfW;
+    return;
+  }
+  for (let i = 0; i < walls.length; i++) {
+    const wl = walls[i];
+    if (ent.y > wl.y + 2 && ent.y - entH < wl.y + wl.h - 2) {
+      if (ent.x + halfW > wl.x && ent.x - halfW < wl.x + wl.w) {
+        ent.x = prevX <= wl.x + wl.w * 0.5 ? wl.x - halfW : wl.x + wl.w + halfW;
+      }
+    }
+  }
+}
+
+function lerpVal(a, b, t, maxDist = 48) {
+  return Math.abs(b - a) > maxDist ? b : a + (b - a) * t;
+}
+
+function buildInterpolatedSnap(now) {
+  const curr = currOnlineSnap;
+  if (!curr) return null;
+  const prev = prevOnlineSnap;
+  if (!prev || prev.stageNum !== curr.stageNum || pausedForReconnect) {
+    return applyPredOverlay(curr);
+  }
+  const t = Math.max(0, Math.min(1, (now - snapRecvAt) / snapInterval));
+
+  // Build quick ID lookups only when needed
+  const prevP = prev.players;
+  const players = curr.players.map((p, idx) => {
+    const pp = prevP[idx];
+    if (!pp || pp.id !== p.id || !p.alive || !pp.alive) return p;
+    return {
+      ...p,
+      x: lerpVal(pp.x, p.x, t, 48),
+      y: lerpVal(pp.y, p.y, t, 48),
+    };
+  });
+
+  const interpById = (prevArr, currArr, extraAngle = false) => {
+    if (!prevArr || !prevArr.length || !currArr.length) return currArr;
+    const map = new Map();
+    for (let i = 0; i < prevArr.length; i++) map.set(prevArr[i].id, prevArr[i]);
+    return currArr.map((it) => {
+      const pi = map.get(it.id);
+      if (!pi) return it;
+      const out = {
+        ...it,
+        x: lerpVal(pi.x, it.x, t, 48),
+        y: lerpVal(pi.y, it.y, t, 48),
+      };
+      if (extraAngle) out.rollAngle = lerpVal(pi.rollAngle, it.rollAngle, t, 6);
+      return out;
+    });
+  };
+
+  const out = {
+    ...curr,
+    players,
+    enemies: interpById(prev.enemies, curr.enemies),
+    snowballs: interpById(prev.snowballs, curr.snowballs, true),
+    shots: interpById(prev.shots, curr.shots),
+    hazards: interpById(prev.hazards, curr.hazards),
+  };
+
+  if (curr.bosses && curr.bosses.length && prev.bosses && prev.bosses.length === curr.bosses.length) {
+    out.bosses = curr.bosses.map((b, i) => ({
+      ...b,
+      x: lerpVal(prev.bosses[i].x, b.x, t, 48),
+      y: lerpVal(prev.bosses[i].y, b.y, t, 48),
+    }));
+  }
+
+  return applyPredOverlay(out);
+}
+
+function applyPredOverlay(snap) {
+  if (!pred.active || !snap || snap.phase !== 'playing') return snap;
+  const slot = net.slot;
+  const p = snap.players[slot];
+  if (!p || !p.alive || p.trapped) return snap;
+  const players = snap.players.slice();
+  players[slot] = {
+    ...p,
+    x: pred.x,
+    y: pred.y,
+    dir: pred.dir,
+    grounded: pred.grounded,
+    walkPhase: pred.walkPhase,
+    throwAnim: Math.max(p.throwAnim, pred.throwAnim),
+  };
+  return { ...snap, players };
+}
+
+function updatePingUI(ms) {
+  $('pingBadge').textContent = `${ms}ms`;
+  const dot = $('pingDot');
+  dot.classList.remove('good', 'ok', 'bad');
+  if (ms <= 85) dot.classList.add('good');
+  else if (ms <= 165) dot.classList.add('ok');
+  else dot.classList.add('bad');
+}
+
 // === ONLINE MULTIPLAYER CLIENT ===
 const net = new SnowNetClient({
   onStatus: (status) => {
@@ -105,28 +371,24 @@ const net = new SnowNetClient({
       $('reconnectBanner').hidden = false;
     }
   },
-  onPing: (ms) => {
-    $('pingBadge').textContent = `${ms}ms`;
-  },
+  onPing: (ms) => updatePingUI(ms),
   onJoined: (msg) => {
     showError('');
     $('lobbySetup').hidden = true;
     $('lobbySearching').hidden = true;
     $('lobbyRoom').hidden = false;
     $('displayRoomCode').textContent = msg.room.code;
-    $('roomBadgeCode').textContent = `ROOM ${msg.room.code}`;
+    $('roomBadgeCode').textContent = `${msg.room.code}`;
     updateRoomUI(msg.room);
     if (msg.state) {
-      latestOnlineSnap = msg.state;
+      resetOnlineSmoothing(msg.state);
       setMode('online');
       showOverlay(null);
       audio.unlock();
       audio.startBGM(msg.state.boss ? 'boss' : 'normal');
     }
   },
-  onRoom: (room) => {
-    updateRoomUI(room);
-  },
+  onRoom: (room) => updateRoomUI(room),
   onSearching: () => {
     showError('');
     $('lobbySetup').hidden = true;
@@ -138,7 +400,8 @@ const net = new SnowNetClient({
     $('lobbySetup').hidden = false;
   },
   onStarted: (msg) => {
-    latestOnlineSnap = msg.state;
+    pausedForReconnect = false;
+    resetOnlineSmoothing(msg.state, msg.recvAt || performance.now());
     paused = false;
     setMode('online');
     showOverlay(null);
@@ -148,9 +411,23 @@ const net = new SnowNetClient({
     if (msg.events) handleEvents(msg.events);
   },
   onState: (msg) => {
-    latestOnlineSnap = msg.state;
+    const now = msg.recvAt || performance.now();
+    if (currOnlineSnap) {
+      const gap = now - snapRecvAt;
+      if (gap >= 14 && gap <= 120) {
+        snapInterval = snapInterval * 0.65 + gap * 0.35;
+      }
+      prevOnlineSnap = currOnlineSnap;
+    } else {
+      prevOnlineSnap = msg.state;
+    }
+    currOnlineSnap = msg.state;
+    snapRecvAt = now;
+    pausedForReconnect = Boolean(msg.pausedForReconnect);
+    syncLocalPredFromSnap(msg.state, false);
+
     $('reconnectBanner').textContent = 'Partner disconnected — waiting up to 45s to reconnect...';
-    $('reconnectBanner').hidden = !msg.pausedForReconnect;
+    $('reconnectBanner').hidden = !pausedForReconnect;
     if (msg.events && msg.events.length) handleEvents(msg.events);
     if (msg.state.phase === 'gameover' || msg.state.phase === 'victory') {
       if ($('overlayEnd').hidden) showEndScreen(msg.state);
@@ -159,7 +436,7 @@ const net = new SnowNetClient({
     }
   },
   onReconnectFailed: () => {
-    latestOnlineSnap = null;
+    resetOnlineSmoothing(null);
     $('reconnectBanner').hidden = true;
     if (mode === 'online') {
       audio.stopBGM();
@@ -171,11 +448,9 @@ const net = new SnowNetClient({
     $('lobbySetup').hidden = false;
     showError('Session expired — please create or join a room again.');
   },
-  onError: (message) => {
-    showError(message);
-  },
+  onError: (message) => showError(message),
   onLeft: () => {
-    latestOnlineSnap = null;
+    resetOnlineSmoothing(null);
     $('reconnectBanner').hidden = true;
     $('lobbyRoom').hidden = true;
     $('lobbySearching').hidden = true;
@@ -208,7 +483,8 @@ function updateRoomUI(room) {
 }
 
 function handleEvents(events) {
-  for (const ev of events) {
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
     renderer.handleEvent(ev);
     if (mode !== 'menu') audio.playEvent(ev);
   }
@@ -221,6 +497,13 @@ function showEndScreen(snap) {
   const lines = snap.players.map((p) => `${p.name}: ${p.score.toLocaleString()} pts`);
   $('endSummary').innerHTML = `Reached Stage ${snap.stageNum}/50<br>${lines.join(' &nbsp;|&nbsp; ')}`;
   showOverlay('overlayEnd');
+}
+
+// Instant event-driven input dispatch (NO waiting for requestAnimationFrame!)
+function pushOnlineInput() {
+  if (mode === 'online') {
+    net.sendInput(keys);
+  }
 }
 
 // === UI BUTTON WIRING ===
@@ -243,9 +526,7 @@ $('btnOpenOnline').addEventListener('click', () => {
   });
 });
 
-$('btnCloseOnline').addEventListener('click', () => {
-  showOverlay('overlayTitle');
-});
+$('btnCloseOnline').addEventListener('click', () => showOverlay('overlayTitle'));
 
 $('btnSaveServer').addEventListener('click', () => {
   net.setServerUrl($('serverUrlInput').value);
@@ -333,9 +614,7 @@ $('btnPlayAgain').addEventListener('click', () => $('btnRestart').click());
 function goMainMenu() {
   paused = false;
   audio.stopBGM();
-  if (mode === 'online') {
-    net.leaveRoom();
-  }
+  if (mode === 'online') net.leaveRoom();
   setMode('menu');
   showOverlay('overlayTitle');
 }
@@ -354,6 +633,29 @@ $('btnMute').addEventListener('click', () => {
 
 $('btnTouchToggle').addEventListener('click', () => {
   appEl.classList.toggle('show-touch');
+  invalidateTouchRects();
+});
+
+$('btnScreenSize').addEventListener('click', () => {
+  screenMode = screenMode === 'wide' ? 'classic' : 'wide';
+  localStorage.setItem('snow_screen_mode', screenMode);
+  applyScreenMode();
+});
+
+$('btnRotate').addEventListener('click', async () => {
+  try {
+    const isLandscape = window.innerWidth >= window.innerHeight;
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen().catch(() => {});
+    }
+    if (screen.orientation && screen.orientation.lock) {
+      await screen.orientation.lock(isLandscape ? 'portrait' : 'landscape');
+    }
+  } catch {
+    // Some WebViews disallow programmatic orientation lock; user can auto-rotate device freely.
+  } finally {
+    invalidateTouchRects();
+  }
 });
 
 $('btnFullscreen').addEventListener('click', () => {
@@ -362,9 +664,10 @@ $('btnFullscreen').addEventListener('click', () => {
   } else {
     document.exitFullscreen?.().catch(() => {});
   }
+  setTimeout(invalidateTouchRects, 150);
 });
 
-// === KEYBOARD INPUT ===
+// === KEYBOARD INPUT (instant dispatch!) ===
 function mapKey(code) {
   switch (code) {
     case 'ArrowLeft':
@@ -408,17 +711,53 @@ window.addEventListener('keydown', (e) => {
   if (k) {
     e.preventDefault();
     audio.unlock();
-    keys[k] = true;
+    if (!keys[k]) {
+      keys[k] = true;
+      pushOnlineInput();
+    }
   }
 });
 
 window.addEventListener('keyup', (e) => {
   const k = mapKey(e.code);
-  if (k) keys[k] = false;
+  if (k && keys[k]) {
+    keys[k] = false;
+    pushOnlineInput();
+  }
 });
 
-// === MULTI-TOUCH CONTROLS (supports sliding thumb smoothly Left<->Right!) ===
+// === ZERO-LATENCY GEOMETRY-CACHED MULTI-TOUCH CONTROLS ===
+// Eliminates expensive document.elementFromPoint() layout thrashing on every touchmove!
 const touchBtns = Array.from(document.querySelectorAll('.touch-btn'));
+let cachedBtnRects = null;
+const TOUCH_SLOP = 16; // generous thumb margin in CSS px
+
+function invalidateTouchRects() {
+  cachedBtnRects = null;
+}
+
+function getTouchRects() {
+  if (cachedBtnRects) return cachedBtnRects;
+  cachedBtnRects = touchBtns.map((btn) => {
+    const r = btn.getBoundingClientRect();
+    return {
+      btn,
+      key: btn.dataset.key,
+      left: r.left - TOUCH_SLOP,
+      right: r.right + TOUCH_SLOP,
+      top: r.top - TOUCH_SLOP,
+      bottom: r.bottom + TOUCH_SLOP,
+      cx: (r.left + r.right) * 0.5,
+      cy: (r.top + r.bottom) * 0.5,
+      active: false,
+    };
+  });
+  return cachedBtnRects;
+}
+
+window.addEventListener('resize', invalidateTouchRects, { passive: true });
+window.addEventListener('orientationchange', () => setTimeout(invalidateTouchRects, 80), { passive: true });
+document.addEventListener('fullscreenchange', () => setTimeout(invalidateTouchRects, 100));
 
 function clearInputs() {
   keys.left = false;
@@ -428,10 +767,8 @@ function clearInputs() {
   keys.jump = false;
   keys.attack = false;
   touchBtns.forEach((b) => b.classList.remove('pressed'));
-  if (mode === 'online' && lastSentInput !== '000000') {
-    lastSentInput = '000000';
-    net.sendInput(keys);
-  }
+  if (cachedBtnRects) cachedBtnRects.forEach((item) => (item.active = false));
+  if (mode === 'online') net.sendInput(keys, true);
 }
 
 window.addEventListener('blur', clearInputs);
@@ -439,23 +776,59 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearInputs();
 });
 
+const nextTouchState = { left: false, right: false, jump: false, attack: false };
+
 function updateTouches(e) {
   if (e.cancelable) e.preventDefault();
   audio.unlock();
-  const next = { left: false, right: false, jump: false, attack: false };
-  for (let i = 0; i < e.touches.length; i++) {
-    const t = e.touches[i];
-    const el = document.elementFromPoint(t.clientX, t.clientY);
-    const btn = el?.closest?.('.touch-btn');
-    if (btn && btn.dataset.key) {
-      next[btn.dataset.key] = true;
+  const rects = getTouchRects();
+  nextTouchState.left = false;
+  nextTouchState.right = false;
+  nextTouchState.jump = false;
+  nextTouchState.attack = false;
+
+  const touches = e.touches;
+  for (let i = 0; i < touches.length; i++) {
+    const tx = touches[i].clientX;
+    const ty = touches[i].clientY;
+    // Resolve left/right exclusively by nearest center so sliding across the gap never cancels out!
+    let bestDir = null;
+    let bestDirDist = Infinity;
+    for (let j = 0; j < rects.length; j++) {
+      const r = rects[j];
+      if (tx >= r.left && tx <= r.right && ty >= r.top && ty <= r.bottom) {
+        if (r.key === 'left' || r.key === 'right') {
+          const d = Math.abs(tx - r.cx);
+          if (d < bestDirDist) {
+            bestDirDist = d;
+            bestDir = r.key;
+          }
+        } else {
+          nextTouchState[r.key] = true;
+        }
+      }
+    }
+    if (bestDir) nextTouchState[bestDir] = true;
+  }
+
+  let changed = false;
+  if (keys.left !== nextTouchState.left) { keys.left = nextTouchState.left; changed = true; }
+  if (keys.right !== nextTouchState.right) { keys.right = nextTouchState.right; changed = true; }
+  if (keys.jump !== nextTouchState.jump) { keys.jump = nextTouchState.jump; changed = true; }
+  if (keys.attack !== nextTouchState.attack) { keys.attack = nextTouchState.attack; changed = true; }
+
+  // Toggle visual pressed state ONLY when it changed
+  for (let j = 0; j < rects.length; j++) {
+    const r = rects[j];
+    const shouldActive = nextTouchState[r.key];
+    if (r.active !== shouldActive) {
+      r.active = shouldActive;
+      r.btn.classList.toggle('pressed', shouldActive);
     }
   }
-  keys.left = next.left;
-  keys.right = next.right;
-  keys.jump = next.jump;
-  keys.attack = next.attack;
-  touchBtns.forEach((b) => b.classList.toggle('pressed', Boolean(next[b.dataset.key])));
+
+  // Send packet IMMEDIATELY on touch event — zero rAF delay!
+  if (changed) pushOnlineInput();
 }
 
 const touchZone = $('touchControls');
@@ -463,18 +836,24 @@ const touchZone = $('touchControls');
   touchZone.addEventListener(evName, updateTouches, { passive: false });
 });
 
-// Mouse fallback for desktop testing of touch buttons (skipped on real touch devices to prevent double triggers)
+// Mouse fallback for desktop testing of touch buttons
 if (!isTouchDevice) {
   touchBtns.forEach((btn) => {
     const k = btn.dataset.key;
     btn.addEventListener('mousedown', (e) => {
       e.preventDefault();
       audio.unlock();
-      keys[k] = true;
+      if (!keys[k]) {
+        keys[k] = true;
+        pushOnlineInput();
+      }
       btn.classList.add('pressed');
     });
     const release = () => {
-      keys[k] = false;
+      if (keys[k]) {
+        keys[k] = false;
+        pushOnlineInput();
+      }
       btn.classList.remove('pressed');
     };
     btn.addEventListener('mouseup', release);
@@ -494,7 +873,6 @@ function frame(now) {
     const dt = Number.isFinite(rawDt) && rawDt > 0 ? Math.min(0.05, rawDt) : FIXED_DT;
 
     if (mode === 'menu') {
-      // Lively animated background arcade attract demo!
       demoAiTick += dt;
       demoEngine.setInput(0, {
         left: Math.sin(demoAiTick * 1.1) < -0.2,
@@ -537,13 +915,11 @@ function frame(now) {
       }
       renderer.render(localEngine.getSnapshot(), dt);
     } else if (mode === 'online') {
-      const serialized = `${keys.left ? 1 : 0}${keys.right ? 1 : 0}${keys.up ? 1 : 0}${keys.down ? 1 : 0}${keys.jump ? 1 : 0}${keys.attack ? 1 : 0}`;
-      if (serialized !== lastSentInput) {
-        lastSentInput = serialized;
-        net.sendInput(keys);
-      }
-      if (latestOnlineSnap) {
-        renderer.render(latestOnlineSnap, dt);
+      // Predict local player movement immediately for 0ms touch feel!
+      stepLocalPrediction(dt);
+      const snap = buildInterpolatedSnap(now);
+      if (snap) {
+        renderer.render(snap, dt);
       }
     }
   } catch (err) {

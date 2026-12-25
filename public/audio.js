@@ -8,6 +8,8 @@ class ArcadeAudio {
     this.bgmStep = 0;
     this.bgmPlaying = false;
     this.bgmMode = 'normal'; // 'normal' | 'boss'
+    this.noiseBuffer = null;
+    this.lastPlayed = Object.create(null);
   }
 
   unlock() {
@@ -15,7 +17,19 @@ class ArcadeAudio {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+    }
+    if (!this.noiseBuffer && this.ctx) {
+      try {
+        const sr = this.ctx.sampleRate;
+        const len = Math.floor(sr * 0.25);
+        const buf = this.ctx.createBuffer(1, len, sr);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        this.noiseBuffer = buf;
+      } catch {
+        this.noiseBuffer = null;
+      }
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -51,28 +65,30 @@ class ArcadeAudio {
   }
 
   noise(dur = 0.06, gainVal = 0.05, delay = 0) {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    if (this.muted || !this.ctx || this.ctx.state !== 'running' || !this.noiseBuffer) return;
     try {
-      const sampleRate = this.ctx.sampleRate;
-      const len = Math.floor(sampleRate * dur);
-      const buf = this.ctx.createBuffer(1, len, sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
       const src = this.ctx.createBufferSource();
-      src.buffer = buf;
+      src.buffer = this.noiseBuffer;
       const gain = this.ctx.createGain();
-      gain.gain.value = gainVal;
       const t0 = this.ctx.currentTime + delay;
+      const playDur = Math.min(dur, this.noiseBuffer.duration);
+      gain.gain.setValueAtTime(gainVal, t0);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + playDur);
       src.connect(gain);
       gain.connect(this.ctx.destination);
-      src.start(t0);
+      src.start(t0, 0, playDur);
     } catch {
       // Ignore Web Audio glitches on restricted WebViews
     }
   }
 
   playEvent(ev) {
-    if (this.muted) return;
+    if (this.muted || !ev || !ev.type) return;
+    // Throttle rapid duplicate SFX to prevent audio-thread spikes on combos
+    const now = performance.now();
+    const prev = this.lastPlayed[ev.type] || 0;
+    if (now - prev < 32) return;
+    this.lastPlayed[ev.type] = now;
     switch (ev.type) {
       case 'jump':
         this.tone(240, 0.11, 'square', 0.055, 520);
@@ -208,7 +224,7 @@ class ArcadeAudio {
     const stepMs = mode === 'boss' ? 145 : 165;
 
     this.bgmTimer = setInterval(() => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      if (this.muted || document.hidden || !this.ctx || this.ctx.state !== 'running') return;
       const i = this.bgmStep % lead.length;
       if (lead[i]) this.tone(lead[i], 0.11, 'square', 0.022);
       if (bass[i]) this.tone(bass[i], 0.12, 'triangle', 0.032);

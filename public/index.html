@@ -3,13 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0c1224" />
+  <meta name="theme-color" content="#080d1a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Snow Bros — Classic 1990 Arcade &amp; Online Co-op</title>
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
-  <div id="app" class="mode-menu">
-    <!-- Compact Top Arcade Utility Bar -->
+  <div id="app" class="mode-menu screen-wide">
+    <!-- Compact Top Arcade Utility Bar (auto-floats as slim pills in landscape fullscreen play!) -->
     <header class="topbar">
       <div class="brand-mini">
         <span class="dot dot-p1"></span>
@@ -18,9 +21,12 @@
       </div>
       <div class="topbar-status" id="netStatusBadge" hidden>
         <span id="roomBadgeCode"></span>
-        <span id="pingBadge"></span>
+        <span id="pingDot" class="ping-dot"></span>
+        <span id="pingBadge">--ms</span>
       </div>
       <div class="topbar-actions">
+        <button id="btnScreenSize" class="icon-btn text-btn" title="Switch Wide / 4:3 Screen" aria-label="Switch Wide / 4:3 Screen">WIDE</button>
+        <button id="btnRotate" class="icon-btn" title="Rotate Vertical / Horizontal" aria-label="Rotate Vertical / Horizontal">↻</button>
         <button id="btnTouchToggle" class="icon-btn" title="Toggle Touch Controls" aria-label="Toggle Touch Controls">🎮</button>
         <button id="btnMute" class="icon-btn" title="Mute / Unmute" aria-label="Mute / Unmute">🔊</button>
         <button id="btnFullscreen" class="icon-btn" title="Fullscreen" aria-label="Fullscreen">⛶</button>
@@ -30,7 +36,7 @@
 
     <!-- Main Game Stage Area -->
     <main class="stage-wrap">
-      <div class="canvas-frame">
+      <div class="canvas-frame" id="canvasFrame">
         <canvas id="gameCanvas" width="640" height="480"></canvas>
 
         <!-- Title Overlay -->
@@ -181,6 +187,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>

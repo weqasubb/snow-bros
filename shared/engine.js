@@ -36,8 +36,9 @@ function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
 }
 
 export class SnowBrosEngine {
-  constructor({ coOp = false, startStage = 1 } = {}) {
+  constructor({ coOp = false, startStage = 1, noHitstop = false } = {}) {
     this.coOp = coOp;
+    this.noHitstop = noHitstop;
     this.nextId = 1;
     this.events = [];
     this.rngState = (Date.now() & 0x7fffffff) || 1337;
@@ -435,7 +436,6 @@ export class SnowBrosEngine {
     p.greenTimer = 0;
     p.trappedTimer = 0;
     p.respawnTimer = PHYSICS.RESPAWN_TIME;
-    this.shake = Math.max(this.shake, 5);
     this.emit('hurt', { x: p.x, y: p.y - 9, player: p.id });
   }
 
@@ -659,9 +659,8 @@ export class SnowBrosEngine {
     sb.wallBounces = 0;
     sb.age = 0;
     sb.pushHold = 0;
-    this.hitstop = 0.032;
-    this.shake = Math.max(this.shake, 3.2);
-    // Iconic concentric orange shockwave impact ring (visible in Screenshot 1!)
+    if (!this.noHitstop) this.hitstop = 0.018;
+    // Iconic concentric orange shockwave impact ring (no stage shake!)
     this.kickRings.push({ x: sb.x - dir * 5, y: sb.y - sb.r, age: 0, life: 0.28 });
     this.emit('kick', { x: sb.x, y: sb.y - sb.r, dir });
   }
@@ -941,7 +940,6 @@ export class SnowBrosEngine {
             this.addScore(p.id, e.score * 2, e.x, e.y - 12, `${e.score * 2}`);
             this.spawnDrop(e.x, e.y - 6, 0.8);
             this.emit('crush', { x: e.x, y: e.y - 8, combo: 1 });
-            this.shake = Math.max(this.shake, 3);
             break;
           } else if (e.coat === 0) {
             this.killPlayer(p);
@@ -1010,7 +1008,6 @@ export class SnowBrosEngine {
       if (hitWall !== 0) {
         sb.dir = -hitWall;
         sb.wallBounces = (sb.wallBounces || 0) + 1;
-        this.shake = Math.max(this.shake, 2.2);
         this.emit('bounce', { x: sb.x, y: sb.y - sb.r });
 
         if (sb.y >= ARENA_BOTTOM - 2) {
@@ -1050,8 +1047,7 @@ export class SnowBrosEngine {
             `${pts}`;
           const col = sb.rollKills >= 3 ? '#ff9f1c' : sb.rollKills === 2 ? '#72efdd' : '#ffe66d';
           this.addScore(sb.kickerId, pts, e.x, e.y - 16, label, col);
-          this.hitstop = Math.min(0.065, 0.02 + sb.rollKills * 0.012);
-          this.shake = Math.max(this.shake, 3 + sb.rollKills * 1.2);
+          if (!this.noHitstop) this.hitstop = Math.min(0.045, 0.015 + sb.rollKills * 0.008);
           this.emit('crush', { x: e.x, y: e.y - 8, combo: sb.rollKills });
           this.spawnDrop(e.x, e.y - 6, 0.85, sb.rollKills);
           if (sb.rollKills > this.comboBestThisStage) this.comboBestThisStage = sb.rollKills;
@@ -1358,8 +1354,7 @@ export class SnowBrosEngine {
     if (!b) return;
     b.hp -= amount;
     b.hurtFlash = 0.25;
-    this.hitstop = 0.045;
-    this.shake = Math.max(this.shake, 5.5);
+    if (!this.noHitstop) this.hitstop = 0.028;
     this.emit('bossHit', { x, y, hp: b.hp, maxHp: b.maxHp });
     this.addScore(attackerId, 500 * amount, x, y - 16, `-${amount}`, '#ff5d8f');
 
@@ -1369,7 +1364,6 @@ export class SnowBrosEngine {
       const bx = b.x;
       const by = b.y - b.h * 0.5;
       const score = b.score;
-      this.shake = 10;
       this.addScore(attackerId, score, bx, by, `BOSS KO! ${score}`, '#ffe66d');
       for (let t = 0; t < 4; t++) {
         this.spawnDrop(bx + (t - 1.5) * 18, by, 1.0, 6, true);

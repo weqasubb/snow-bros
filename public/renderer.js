@@ -22,7 +22,10 @@ export class ArcadeRenderer {
     this.canvas = canvas;
     this.canvas.width = GAME_WIDTH * SCALE;
     this.canvas.height = GAME_HEIGHT * SCALE;
-    this.ctx = canvas.getContext('2d');
+    this.ctx =
+      canvas.getContext('2d', { alpha: false, desynchronized: true }) ||
+      canvas.getContext('2d', { alpha: false }) ||
+      canvas.getContext('2d');
     this.ctx.imageSmoothingEnabled = false;
 
     this.sprites = getSprites();
@@ -31,24 +34,92 @@ export class ArcadeRenderer {
     this.stageLayer.width = GAME_WIDTH * SCALE;
     this.stageLayer.height = GAME_HEIGHT * SCALE;
 
+    this.snowballSprite = this._buildSnowballSprite(10);
+    this.flashAlpha = 0;
+    this.flashColor = '#ff4d6d';
+    this._lastFont = '';
+
     this.particles = [];
     this.snowTrail = [];
-    this.flakes = Array.from({ length: 24 }, (_, i) => ({
-      x: (i * 43) % GAME_WIDTH,
-      y: (i * 31) % GAME_HEIGHT,
+    this.flakes = Array.from({ length: 18 }, (_, i) => ({
+      x: (i * 53) % GAME_WIDTH,
+      y: (i * 37) % GAME_HEIGHT,
       speed: 9 + (i % 4) * 5,
       drift: (i % 2 === 0 ? 1 : -1) * (3 + (i % 3) * 2.5),
       size: i % 3 === 0 ? 1.8 : 1.1,
     }));
   }
 
+  _buildSnowballSprite(r) {
+    // Pre-render the detailed textured snowball sphere at 2x resolution for fast drawImage blits
+    const pad = 3;
+    const size = (r + pad) * 2;
+    const c = document.createElement('canvas');
+    c.width = size * SCALE;
+    c.height = size * SCALE;
+    const ctx = c.getContext('2d');
+    ctx.scale(SCALE, SCALE);
+    const cx = size / 2;
+    const cy = size / 2;
+
+    // Crisp outer outline
+    ctx.fillStyle = '#d0eaf7';
+    ctx.strokeStyle = '#203b54';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner bright textured snow sphere
+    ctx.fillStyle = '#f8fdff';
+    ctx.beginPath();
+    ctx.arc(cx - 0.8, cy - 1.1, r - 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stippled fluffy snow bumps
+    for (let k = 0; k < 5; k++) {
+      const ang = (k * Math.PI * 2) / 5;
+      const nx = cx + Math.cos(ang) * (r * 0.48);
+      const ny = cy + Math.sin(ang) * (r * 0.48);
+      ctx.fillStyle = k % 2 === 0 ? '#cce4f2' : '#e0f0fa';
+      ctx.beginPath();
+      ctx.arc(nx, ny, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Gloss highlight
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(cx - 3.6, cy - 4.4, 2.8, 1.8, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    return { canvas: c, size, half: size / 2 };
+  }
+
+  _setFont(ctx, font) {
+    if (this._lastFont !== font) {
+      ctx.font = font;
+      this._lastFont = font;
+    }
+  }
+
+  _drawOutlinedText(ctx, text, x, y, fill, outline = '#181426', off = 1) {
+    ctx.fillStyle = outline;
+    ctx.fillText(text, x - off, y);
+    ctx.fillText(text, x + off, y);
+    ctx.fillText(text, x, y - off);
+    ctx.fillText(text, x, y + off);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, x, y);
+  }
+
   handleEvent(ev) {
     const push = (n, x, y, color, speed = 55, life = 0.45, size = 2) => {
       for (let i = 0; i < n; i++) {
-        if (this.particles.length >= 250) this.particles.shift();
         const ang = (Math.PI * 2 * i) / n + Math.random() * 0.5;
         const spd = speed * (0.45 + Math.random() * 0.85);
-        this.particles.push({
+        const pt = {
           x,
           y,
           vx: Math.cos(ang) * spd,
@@ -57,7 +128,9 @@ export class ArcadeRenderer {
           life: life * (0.7 + Math.random() * 0.5),
           maxLife: life,
           size,
-        });
+        };
+        if (this.particles.length < 140) this.particles.push(pt);
+        else this.particles[Math.floor(Math.random() * 140)] = pt;
       }
     };
 
@@ -99,14 +172,18 @@ export class ArcadeRenderer {
         push(14, ev.x, ev.y, '#ff5d8f', 82, 0.65, 2.4);
         break;
       case 'hurt':
-        push(12, ev.x, ev.y, '#ff4d6d', 78, 0.5, 2.2);
+        push(10, ev.x, ev.y, '#ff4d6d', 78, 0.48, 2.2);
+        this.flashColor = '#ff4d6d';
+        this.flashAlpha = 0.22;
         break;
       case 'bossHit':
-        push(14, ev.x, ev.y, '#ff9f1c', 110, 0.5, 3);
+        push(12, ev.x, ev.y, '#ff9f1c', 110, 0.45, 2.8);
         break;
       case 'bossDefeat':
-        push(30, ev.x, ev.y, '#ffe66d', 135, 0.9, 3.2);
-        push(18, ev.x, ev.y, '#ff5d8f', 110, 0.8, 2.8);
+        push(24, ev.x, ev.y, '#ffe66d', 135, 0.85, 3.2);
+        push(14, ev.x, ev.y, '#ff5d8f', 110, 0.75, 2.6);
+        this.flashColor = '#ffe66d';
+        this.flashAlpha = 0.28;
         break;
       default:
         break;
@@ -443,24 +520,17 @@ export class ArcadeRenderer {
     }
 
     const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.scale(SCALE, SCALE);
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    ctx.save();
-    try {
+    this._lastFont = '';
 
-    if (snap.shake > 0.2) {
-      const sx = (Math.random() - 0.5) * snap.shake * 1.2;
-      const sy = (Math.random() - 0.5) * snap.shake * 1.2;
-      ctx.translate(sx, sy);
-    }
-
-    // 1. Cached HD stage background & platforms
+    // 1. Cached HD stage background & platforms (never shakes — rock-solid stage!)
     ctx.drawImage(this.stageLayer, 0, 0, GAME_WIDTH, GAME_HEIGHT);
 
     // 2. Gentle ambient falling snowflakes
     ctx.fillStyle = 'rgba(255,255,255,0.62)';
-    for (const f of this.flakes) {
+    for (let i = 0; i < this.flakes.length; i++) {
+      const f = this.flakes[i];
       f.y += f.speed * dt;
       f.x += f.drift * dt;
       if (f.y > ARENA_BOTTOM) {
@@ -473,33 +543,37 @@ export class ArcadeRenderer {
     }
 
     // 3. Sushi, Potions & Arcade Pickups
-    for (const it of snap.items) {
+    for (let i = 0; i < snap.items.length; i++) {
+      const it = snap.items[i];
       if (it.blinking && Math.floor(snap.time * 14) % 2 === 0) continue;
       const spr = this.sprites.items[it.type];
-      const bob = Math.sin(it.anim) * 1.0;
       if (spr) {
+        const bob = Math.sin(it.anim) * 1.0;
         ctx.drawImage(spr, it.x - spr.width / 4, it.y - spr.height / 2 + 1 + bob, spr.width / 2, spr.height / 2);
       }
     }
 
-    // 4. Rolling Snowball Afterimage Trail
-    for (const sb of snap.snowballs) {
-      if (sb.rolling) {
-        if (this.snowTrail.length >= 80) this.snowTrail.shift();
-        this.snowTrail.push({ x: sb.x, y: sb.y - sb.r, r: sb.r, life: 0.16, maxLife: 0.16, golden: sb.kills >= 2 });
+    // 4. Rolling Snowball Afterimage Trail (swap-pop pooled)
+    for (let i = 0; i < snap.snowballs.length; i++) {
+      const sb = snap.snowballs[i];
+      if (sb.rolling && this.snowTrail.length < 36) {
+        this.snowTrail.push({ x: sb.x, y: sb.y - sb.r, r: sb.r, life: 0.14, maxLife: 0.14, golden: sb.kills >= 2 });
       }
     }
     for (let i = this.snowTrail.length - 1; i >= 0; i--) {
       const tr = this.snowTrail[i];
       tr.life -= dt;
       if (tr.life <= 0) {
-        this.snowTrail.splice(i, 1);
+        const last = this.snowTrail.pop();
+        if (i < this.snowTrail.length) this.snowTrail[i] = last;
         continue;
       }
-      const a = (tr.life / tr.maxLife) * 0.28;
-      ctx.fillStyle = tr.golden ? `rgba(255, 224, 96, ${a})` : `rgba(255, 255, 255, ${a})`;
+      const ratio = tr.life / tr.maxLife;
+      ctx.fillStyle = tr.golden
+        ? `rgba(255, 224, 96, ${(ratio * 0.25).toFixed(2)})`
+        : `rgba(255, 255, 255, ${(ratio * 0.24).toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(tr.x, tr.y, tr.r * (0.8 + (tr.life / tr.maxLife) * 0.2), 0, Math.PI * 2);
+      ctx.arc(tr.x, tr.y, tr.r * (0.78 + ratio * 0.2), 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -676,48 +750,58 @@ export class ArcadeRenderer {
       ctx.restore();
     }
 
-    // 13. Particles
+    // 13. Particles (swap-pop pooled)
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
+      if (!pt) {
+        const last = this.particles.pop();
+        if (i < this.particles.length) this.particles[i] = last;
+        continue;
+      }
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
       pt.vy += 120 * dt;
       pt.life -= dt;
       if (pt.life <= 0) {
-        this.particles.splice(i, 1);
+        const last = this.particles.pop();
+        if (i < this.particles.length) this.particles[i] = last;
         continue;
       }
-      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.globalAlpha = pt.life / pt.maxLife;
       ctx.fillStyle = pt.color;
       ctx.fillRect(pt.x, pt.y, pt.size, pt.size);
     }
     ctx.globalAlpha = 1;
 
-    // 14. Floating Score & Combo Popups
+    // 14. Floating Score & Combo Popups (fast dual-fill outline!)
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const pop of snap.popups) {
-      ctx.font = pop.big ? 'bold 8px monospace' : 'bold 7px monospace';
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = '#141222';
-      ctx.strokeText(pop.text, pop.x, pop.y);
-      ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, pop.x, pop.y);
+    for (let i = 0; i < snap.popups.length; i++) {
+      const pop = snap.popups[i];
+      this._setFont(ctx, pop.big ? 'bold 8px monospace' : 'bold 7px monospace');
+      this._drawOutlinedText(ctx, pop.text, pop.x, pop.y, pop.color, '#141222', 0.9);
     }
 
     // 15. Authentic Arcade HUD (top & bottom!)
     this._drawHUD(ctx, snap, bossList);
 
-    // 16. Stage Intro / Clear Banners
+    // 16. Subtle localized edge flash on hurt / boss KO (never shakes stage!)
+    if (this.flashAlpha > 0.005) {
+      ctx.save();
+      ctx.globalAlpha = this.flashAlpha;
+      ctx.strokeStyle = this.flashColor;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(3, 3, GAME_WIDTH - 6, GAME_HEIGHT - 6);
+      ctx.restore();
+      this.flashAlpha = Math.max(0, this.flashAlpha - dt * 1.4);
+    }
+
+    // 17. Stage Intro / Clear Banners
     if (snap.phase === 'stage_intro') {
       const stage = getStage(snap.stageNum);
       this._drawBanner(ctx, `FLOOR ${snap.stageNum}`, stage.boss ? `BOSS: ${stage.boss.name}` : stage.name, '#ffe66d');
     } else if (snap.phase === 'stage_clear') {
       this._drawBanner(ctx, 'STAGE CLEAR!', `NEXT: FLOOR ${Math.min(50, snap.stageNum + 1)}`, '#72efdd');
-    }
-
-    } finally {
-      ctx.restore();
     }
   }
 
@@ -774,52 +858,34 @@ export class ArcadeRenderer {
 
   _drawSnowball(ctx, sb, time) {
     const r = sb.r;
-    const wobble = sb.thawing ? Math.sin(time * 48) * 1.5 : sb.shake > 0 ? Math.sin(time * 60) * 1.2 : 0;
+    const wobble = sb.thawing ? Math.sin(time * 48) * 1.4 : sb.shake > 0 ? Math.sin(time * 60) * 1.0 : 0;
     const cx = sb.x + wobble;
     const cy = sb.y - r + 0.5;
 
     if (sb.rolling) {
+      ctx.fillStyle = sb.kills >= 2 ? 'rgba(255, 224, 59, 0.24)' : 'rgba(168, 240, 255, 0.22)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Blit pre-rendered snowball sphere rotated smoothly!
+    const spr = this.snowballSprite;
+    if (spr && r === 10) {
       ctx.save();
-      ctx.globalAlpha = 0.26;
-      ctx.fillStyle = sb.kills >= 2 ? '#ffe03b' : '#a8f0ff';
-      ctx.beginPath();
-      ctx.arc(cx, cy, r + 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.translate(cx, cy);
+      ctx.rotate(sb.rollAngle || 0);
+      ctx.drawImage(spr.canvas, -spr.half, -spr.half, spr.size, spr.size);
       ctx.restore();
-    }
-
-    // Crisp outer outline
-    ctx.fillStyle = '#d0eaf7';
-    ctx.strokeStyle = '#203b54';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Inner bright textured snow sphere
-    ctx.fillStyle = '#f8fdff';
-    ctx.beginPath();
-    ctx.arc(cx - 0.8, cy - 1.1, r - 1.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Stippled fluffy snow bumps rotating with ball!
-    const a = sb.rollAngle || 0;
-    for (let k = 0; k < 5; k++) {
-      const ang = a + (k * Math.PI * 2) / 5;
-      const nx = cx + Math.cos(ang) * (r * 0.48);
-      const ny = cy + Math.sin(ang) * (r * 0.48);
-      ctx.fillStyle = k % 2 === 0 ? '#cce4f2' : '#e0f0fa';
+    } else {
+      ctx.fillStyle = '#f8fdff';
+      ctx.strokeStyle = '#203b54';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(nx, ny, 1.9, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
-
-    // Gloss highlight
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.ellipse(cx - 3.6, cy - 4.4, 2.8, 1.8, -0.5, 0, Math.PI * 2);
-    ctx.fill();
 
     // Cute peeking red enemy eyes when thawing so player knows it's about to break out!
     if (sb.thawing && Math.floor(time * 12) % 2 === 0) {
@@ -830,16 +896,12 @@ export class ArcadeRenderer {
   }
 
   _drawHUD(ctx, snap, bossList) {
-    // Classic golden-orange dark-outlined arcade score font (matches Screenshots 1 & 2!)
+    // Classic golden-orange dark-outlined arcade score font (fast dual-fill outline!)
     const drawArcadeText = (txt, x, y, fill, align = 'left', size = 10) => {
-      ctx.font = `900 ${size}px monospace`;
+      this._setFont(ctx, `900 ${size}px monospace`);
       ctx.textAlign = align;
       ctx.textBaseline = 'top';
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = '#181426';
-      ctx.strokeText(txt, x, y);
-      ctx.fillStyle = fill;
-      ctx.fillText(txt, x, y);
+      this._drawOutlinedText(ctx, txt, x, y, fill, '#181426', 1);
     };
 
     const p1 = snap.players[0];
@@ -943,14 +1005,10 @@ export class ArcadeRenderer {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 14px monospace';
-    ctx.lineWidth = 2.6;
-    ctx.strokeStyle = '#141222';
-    ctx.strokeText(title, GAME_WIDTH / 2, 111);
-    ctx.fillStyle = accent;
-    ctx.fillText(title, GAME_WIDTH / 2, 111);
+    this._setFont(ctx, '900 14px monospace');
+    this._drawOutlinedText(ctx, title, GAME_WIDTH / 2, 111, accent, '#141222', 1.2);
 
-    ctx.font = 'bold 8px monospace';
+    this._setFont(ctx, 'bold 8px monospace');
     ctx.fillStyle = '#ffffff';
     ctx.fillText(sub, GAME_WIDTH / 2, 130);
   }
