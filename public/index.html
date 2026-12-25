@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c1224" />
+  <title>Snow Bros — Classic 1990 Arcade &amp; Online Co-op</title>
+  <link rel="stylesheet" href="style.css?v=3" />
+</head>
+<body>
+  <div id="app" class="mode-menu">
+    <!-- Compact Top Arcade Utility Bar -->
+    <header class="topbar">
+      <div class="brand-mini">
+        <span class="dot dot-p1"></span>
+        <span>SNOW BROS</span>
+        <span class="dot dot-p2"></span>
+      </div>
+      <div class="topbar-status" id="netStatusBadge" hidden>
+        <span id="roomBadgeCode"></span>
+        <span id="pingBadge"></span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnTouchToggle" class="icon-btn" title="Toggle Touch Controls" aria-label="Toggle Touch Controls">🎮</button>
+        <button id="btnMute" class="icon-btn" title="Mute / Unmute" aria-label="Mute / Unmute">🔊</button>
+        <button id="btnFullscreen" class="icon-btn" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+        <button id="btnPause" class="icon-btn" title="Pause / Menu" aria-label="Pause / Menu" hidden>⏸</button>
+      </div>
+    </header>
+
+    <!-- Main Game Stage Area -->
+    <main class="stage-wrap">
+      <div class="canvas-frame">
+        <canvas id="gameCanvas" width="640" height="480"></canvas>
+
+        <!-- Title Overlay -->
+        <div id="overlayTitle" class="overlay">
+          <div class="title-card">
+            <div class="hero-sprites">
+              <canvas id="previewNick" width="36" height="40"></canvas>
+              <div class="title-stack">
+                <h1 class="arcade-logo">SNOW<span>BROS</span></h1>
+                <div class="logo-sub">1990 ARCADE REMAKE · 50 FLOORS</div>
+              </div>
+              <canvas id="previewTom" width="36" height="40"></canvas>
+            </div>
+
+            <div class="menu-actions">
+              <button id="btnPlaySolo" class="btn btn-primary">▶ PLAY SOLO</button>
+              <button id="btnOpenOnline" class="btn btn-accent">🌐 ONLINE 2P CO-OP</button>
+            </div>
+
+            <div class="stage-jump-row">
+              <label for="stageSelect">START AT</label>
+              <select id="stageSelect"></select>
+            </div>
+
+            <div class="controls-hint">
+              <span><b>MOVE</b> A/D or ←/→</span>
+              <span><b>JUMP</b> W / ↑ / Space</span>
+              <span><b>SNOW / KICK</b> J / X / Z / Shift</span>
+              <span><b>POTIONS</b> <b style="color:#ff595e">RED</b>=Speed <b style="color:#4cc9f0">BLUE</b>=Power <b style="color:#ffd12e">YEL</b>=Range <b style="color:#52b788">GRN</b>=Fly</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Online Co-op Lobby Overlay -->
+        <div id="overlayOnline" class="overlay" hidden>
+          <div class="panel-card">
+            <div class="panel-head">
+              <h2>ONLINE 2P CO-OP</h2>
+              <button id="btnCloseOnline" class="close-btn">✕</button>
+            </div>
+
+            <div id="lobbySetup">
+              <div class="field-row">
+                <label for="playerNameInput">PLAYER NAME</label>
+                <input id="playerNameInput" type="text" maxlength="10" placeholder="NICK" />
+              </div>
+
+              <div class="lobby-buttons">
+                <button id="btnQuickMatch" class="btn btn-primary">⚡ QUICK MATCH</button>
+                <button id="btnCreateRoom" class="btn btn-accent">➕ CREATE PRIVATE ROOM</button>
+              </div>
+
+              <div class="join-row">
+                <input id="roomCodeInput" type="text" maxlength="6" placeholder="ROOM CODE" />
+                <button id="btnJoinRoom" class="btn btn-secondary">JOIN</button>
+              </div>
+
+              <details class="server-config">
+                <summary>Server Connection Settings</summary>
+                <div class="field-row">
+                  <input id="serverUrlInput" type="text" placeholder="wss://your-server.example/ws" />
+                  <button id="btnSaveServer" class="btn btn-secondary btn-sm">SAVE</button>
+                </div>
+                <p class="tiny-note">Default connects automatically to this game server. Host `node server/index.js` anywhere to play across separate networks.</p>
+              </details>
+            </div>
+
+            <div id="lobbySearching" hidden>
+              <div class="pulse-ring"></div>
+              <p class="search-text">SEARCHING FOR CO-OP PARTNER...</p>
+              <button id="btnCancelSearch" class="btn btn-secondary">CANCEL</button>
+            </div>
+
+            <div id="lobbyRoom" hidden>
+              <div class="room-code-box">
+                <span>ROOM CODE</span>
+                <strong id="displayRoomCode">----</strong>
+                <button id="btnCopyCode" class="btn btn-secondary btn-sm">COPY</button>
+              </div>
+
+              <div class="slots-grid">
+                <div class="slot-card" id="slotCard0">
+                  <span class="slot-tag p1">1P NICK</span>
+                  <strong id="slotName0">Waiting...</strong>
+                </div>
+                <div class="slot-card" id="slotCard1">
+                  <span class="slot-tag p2">2P TOM</span>
+                  <strong id="slotName1">Waiting...</strong>
+                </div>
+              </div>
+
+              <div class="stage-jump-row">
+                <label for="onlineStageSelect">STAGE</label>
+                <select id="onlineStageSelect"></select>
+              </div>
+
+              <div class="lobby-buttons">
+                <button id="btnStartOnline" class="btn btn-primary">▶ START CO-OP</button>
+                <button id="btnLeaveRoom" class="btn btn-secondary">LEAVE</button>
+              </div>
+            </div>
+
+            <div id="lobbyError" class="error-banner" hidden></div>
+          </div>
+        </div>
+
+        <!-- Pause Overlay -->
+        <div id="overlayPause" class="overlay" hidden>
+          <div class="panel-card compact">
+            <h2>PAUSED</h2>
+            <div class="lobby-buttons">
+              <button id="btnResume" class="btn btn-primary">▶ RESUME</button>
+              <button id="btnRestart" class="btn btn-accent">↻ RESTART</button>
+              <button id="btnQuitMenu" class="btn btn-secondary">⌂ MAIN MENU</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Reconnect Banner -->
+        <div id="reconnectBanner" class="reconnect-banner" hidden>
+          Partner disconnected — waiting up to 45s to reconnect...
+        </div>
+
+        <!-- Game Over / Victory Overlay -->
+        <div id="overlayEnd" class="overlay" hidden>
+          <div class="panel-card compact">
+            <h2 id="endTitle">GAME OVER</h2>
+            <p id="endSummary" class="end-summary"></p>
+            <div class="lobby-buttons">
+              <button id="btnPlayAgain" class="btn btn-primary">↻ PLAY AGAIN</button>
+              <button id="btnEndMenu" class="btn btn-secondary">⌂ MAIN MENU</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Mobile Touch Controls (auto-enabled on touch devices or toggleable) -->
+    <div id="touchControls" class="touch-controls">
+      <div class="touch-pad-left" id="dpadZone">
+        <button class="touch-btn dir-btn" data-key="left" aria-label="Move Left">◀</button>
+        <button class="touch-btn dir-btn" data-key="right" aria-label="Move Right">▶</button>
+      </div>
+      <div class="touch-pad-right">
+        <button class="touch-btn action-btn btn-snow" data-key="attack" aria-label="Throw Snow or Kick">SNOW</button>
+        <button class="touch-btn action-btn btn-jump" data-key="jump" aria-label="Jump">JUMP</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=4"></script>
+</body>
+</html>
