@@ -545,16 +545,17 @@ select:focus, input[type="text"]:focus {
     padding: 0;
   }
 
-  /* Bigger horizontal fullscreen playfield! */
+  /* Bigger horizontal fullscreen playfield with clean side-gutter UI (NO score overlap!) */
   #app.mode-play .topbar {
     position: fixed;
-    top: 4px;
-    left: 6px;
-    right: 6px;
+    top: 6px;
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
     height: auto;
     padding: 0;
     background: transparent;
     border: 0;
+    align-items: flex-start;
     pointer-events: none;
   }
   #app.mode-play .brand-mini {
@@ -562,22 +563,25 @@ select:focus, input[type="text"]:focus {
   }
   #app.mode-play .topbar-status {
     pointer-events: auto;
-    background: rgba(8, 13, 28, 0.68);
-    border-color: rgba(114, 239, 221, 0.42);
-    padding: 2px 8px;
+    background: rgba(8, 13, 28, 0.76);
+    border-color: rgba(114, 239, 221, 0.45);
+    padding: 3px 8px;
     font-size: 10px;
   }
   #app.mode-play .topbar-actions {
     pointer-events: auto;
     margin-left: auto;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 5px;
+    justify-items: end;
   }
   #app.mode-play .icon-btn {
-    width: 26px;
-    height: 24px;
+    width: 28px;
+    height: 26px;
     font-size: 12px;
-    background: rgba(10, 18, 38, 0.66);
-    border-color: rgba(255, 255, 255, 0.25);
+    background: rgba(10, 18, 38, 0.74);
+    border-color: rgba(255, 255, 255, 0.28);
   }
   #app.mode-play .icon-btn.text-btn {
     width: auto;
@@ -654,7 +658,7 @@ select:focus, input[type="text"]:focus {
 
 /* Even tighter phones in landscape height <= 430px */
 @media (orientation: landscape) and (max-height: 430px) {
-  .dir-btn { width: 54px; height: 54px; font-size: 20px; }
-  .action-btn { width: 56px; height: 54px; font-size: 10px; }
-  .touch-pad-left, .touch-pad-right { gap: 8px; }
+  .dir-btn { width: 52px; height: 52px; font-size: 19px; }
+  .action-btn { width: 54px; height: 52px; font-size: 10px; }
+  .touch-pad-left, .touch-pad-right { gap: 6px; }
 }

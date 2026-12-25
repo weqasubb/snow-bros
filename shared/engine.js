@@ -131,6 +131,8 @@ export class SnowBrosEngine {
       input: { left: false, right: false, up: false, down: false, jump: false, attack: false },
       prevJump: false,
       prevAttack: false,
+      latchedJump: false,
+      latchedAttack: false,
       disconnected: false,
       comboStreak: 0,
     };
@@ -297,13 +299,19 @@ export class SnowBrosEngine {
   setInput(slot, input) {
     const p = this.players[slot];
     if (!p) return;
+    const jump = Boolean(input.jump);
+    const attack = Boolean(input.attack);
+    // Latch brief rising-edge taps so rapid touch/release packets arriving between
+    // two server ticks are NEVER dropped/swallowed over high-latency connections!
+    if (jump && !p.input.jump) p.latchedJump = true;
+    if (attack && !p.input.attack) p.latchedAttack = true;
     p.input = {
       left: Boolean(input.left),
       right: Boolean(input.right),
       up: Boolean(input.up),
       down: Boolean(input.down),
-      jump: Boolean(input.jump),
-      attack: Boolean(input.attack),
+      jump,
+      attack,
     };
   }
 
@@ -536,10 +544,14 @@ export class SnowBrosEngine {
       if (p.pushAnim > 0) p.pushAnim = Math.max(0, p.pushAnim - dt);
 
       const inp = p.input;
-      const justJump = inp.jump && !p.prevJump;
-      const justAttack = inp.attack && !p.prevAttack;
+      const effJump = inp.jump || p.latchedJump;
+      const effAttack = inp.attack || p.latchedAttack;
+      const justJump = effJump && (!p.prevJump || p.latchedJump);
+      const justAttack = effAttack && (!p.prevAttack || p.latchedAttack);
       p.prevJump = inp.jump;
       p.prevAttack = inp.attack;
+      p.latchedJump = false;
+      p.latchedAttack = false;
 
       // Stage 50 Rock Bubbles trap state: float up toward ceiling spikes!
       if (p.trappedTimer > 0) {
@@ -593,7 +605,7 @@ export class SnowBrosEngine {
         this.resolveHorizontalWalls(p, prevX, p.w * 0.56);
         p.y = clamp(p.y + p.vy * dt, ARENA_TOP + 22, ARENA_BOTTOM);
         p.grounded = p.y >= ARENA_BOTTOM;
-        if ((inp.attack || p.attackBuf > 0) && p.shootCd <= 0) {
+        if ((effAttack || p.attackBuf > 0) && p.shootCd <= 0) {
           this.fireSnowShot(p);
           p.attackBuf = 0;
         }
@@ -611,7 +623,7 @@ export class SnowBrosEngine {
         this.emit('jump', { x: p.x, y: p.y, player: p.id });
       }
 
-      if ((inp.attack || p.attackBuf > 0) && p.shootCd <= 0) {
+      if ((effAttack || p.attackBuf > 0) && p.shootCd <= 0) {
         const kicked = this.tryKickSnowball(p);
         if (kicked) {
           p.attackBuf = 0;
@@ -691,7 +703,7 @@ export class SnowBrosEngine {
       isLong,
       isPower,
     });
-    this.emit('throw', { x: p.x + p.dir * 8, y: p.y - 10, dir: p.dir, power });
+    this.emit('throw', { x: p.x + p.dir * 8, y: p.y - 10, dir: p.dir, power, player: p.id });
   }
 
   updateShots(dt) {

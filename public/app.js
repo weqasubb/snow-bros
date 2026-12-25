@@ -107,14 +107,21 @@ const pred = {
   coyote: 0,
   jumpBuf: 0,
   prevJump: false,
+  prevAttack: false,
   walkPhase: 0,
   throwAnim: 0,
+  shootCd: 0,
   lastJumpAt: 0,
   lastMoveAt: 0,
   red: false,
+  blue: false,
+  yellow: false,
   green: false,
   accum: 0,
 };
+// Instant client-side predicted snow shots so pressing SNOW gives 0ms visual & audio reflex!
+let localPredShots = [];
+let nextPredShotId = -1;
 
 // Touch auto-detect
 const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -152,7 +159,76 @@ function resetOnlineSmoothing(snap, recvAt = performance.now()) {
   snapRecvAt = recvAt;
   snapInterval = 34;
   pred.active = false;
+  pred.shootCd = 0;
+  localPredShots = [];
   if (snap) syncLocalPredFromSnap(snap, true);
+}
+
+function spawnLocalPredShot() {
+  if (!pred.active || !currOnlineSnap || currOnlineSnap.phase !== 'playing' || pausedForReconnect) return;
+  const isLong = pred.yellow;
+  const isPower = pred.blue;
+  const isGiant = pred.green;
+  const speed = isLong ? PHYSICS.SNOW_SHOT_LONG_SPEED : PHYSICS.SNOW_SHOT_SPEED;
+  const life = isLong ? PHYSICS.SNOW_SHOT_LONG_LIFE : PHYSICS.SNOW_SHOT_LIFE;
+  const sx = pred.x + pred.dir * 8;
+  const sy = pred.y - 10;
+  pred.shootCd = isPower ? PHYSICS.SNOW_POWER_COOLDOWN : PHYSICS.SNOW_COOLDOWN;
+  pred.throwAnim = 0.18;
+  localPredShots.push({
+    id: nextPredShotId--,
+    x: sx,
+    y: sy,
+    vx: pred.dir * speed,
+    vy: -22,
+    r: isPower || isGiant ? 6.0 : 4.5,
+    dir: pred.dir,
+    isPower,
+    isLong,
+    life,
+    bornAt: performance.now(),
+    matched: false,
+  });
+  if (localPredShots.length > 6) localPredShots.shift();
+  audio.playEvent({ type: 'throw', power: isPower || isGiant ? 2 : 1 });
+}
+
+function updateLocalPredShots(dt) {
+  if (!localPredShots.length || !currOnlineSnap) return;
+  const stage = getStage(currOnlineSnap.stageNum);
+  const serverShots = currOnlineSnap.shots || [];
+  const now = performance.now();
+  for (let i = localPredShots.length - 1; i >= 0; i--) {
+    const s = localPredShots[i];
+    s.life -= dt;
+    s.x += s.vx * dt;
+    s.vy += PHYSICS.SNOW_SHOT_GRAVITY * dt;
+    s.y += s.vy * dt;
+
+    let done = s.life <= 0 || s.x < ARENA_LEFT + 2 || s.x > ARENA_RIGHT - 2 || s.y > ARENA_BOTTOM;
+    if (!done) {
+      for (let w = 0; w < stage.walls.length; w++) {
+        const wl = stage.walls[w];
+        if (s.x > wl.x && s.x < wl.x + wl.w && s.y > wl.y && s.y < wl.y + wl.h) {
+          done = true;
+          break;
+        }
+      }
+    }
+    // Remove predicted shot once the authoritative server shot appears nearby (no double shot!)
+    if (!done && now - s.bornAt > 40) {
+      for (let k = 0; k < serverShots.length; k++) {
+        const sv = serverShots[k];
+        if (sv.dir === s.dir && Math.abs(sv.y - s.y) < 18 && Math.abs(sv.x - s.x) < 28) {
+          done = true;
+          break;
+        }
+      }
+    }
+    if (done) {
+      localPredShots.splice(i, 1);
+    }
+  }
 }
 
 function syncLocalPredFromSnap(snap, hard = false, ack = 0) {
@@ -167,6 +243,8 @@ function syncLocalPredFromSnap(snap, hard = false, ack = 0) {
   const now = performance.now();
   const stageChanged = pred.stageNum !== snap.stageNum;
   pred.red = p.red;
+  pred.blue = p.blue;
+  pred.yellow = p.yellow;
   pred.green = p.green;
 
   // Hard reset ONLY on init, stage change, respawn, or massive impossible desync (>90px)
@@ -236,7 +314,11 @@ function stepLocalPrediction(dt) {
   const now = performance.now();
 
   if (pred.throwAnim > 0) pred.throwAnim = Math.max(0, pred.throwAnim - dt);
-  if (keys.attack && pred.throwAnim <= 0) pred.throwAnim = 0.14;
+  if (pred.shootCd > 0) pred.shootCd = Math.max(0, pred.shootCd - dt);
+  if (keys.attack && pred.shootCd <= 0) {
+    spawnLocalPredShot();
+  }
+  updateLocalPredShots(dt);
 
   // Fixed-timestep prediction matches server engine identically on 60/90/120Hz phones!
   pred.accum = Math.min(FIXED_DT * 4, pred.accum + dt);
@@ -406,7 +488,11 @@ function applyPredOverlay(snap) {
     walkPhase: pred.walkPhase,
     throwAnim: Math.max(p.throwAnim, pred.throwAnim),
   };
-  return { ...snap, players };
+  return {
+    ...snap,
+    players,
+    shots: localPredShots.length ? snap.shots.concat(localPredShots) : snap.shots,
+  };
 }
 
 function updatePingUI(ms) {
@@ -544,7 +630,11 @@ function handleEvents(events) {
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     renderer.handleEvent(ev);
-    if (mode !== 'menu') audio.playEvent(ev);
+    if (mode !== 'menu') {
+      // Skip delayed echo of our own predicted snow throw SFX in online mode
+      if (mode === 'online' && ev.type === 'throw' && ev.player === net.slot) continue;
+      audio.playEvent(ev);
+    }
   }
 }
 
