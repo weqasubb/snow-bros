@@ -10,7 +10,7 @@ import {
 } from '../shared/constants.js';
 import { STAGES, getStage } from '../shared/stages.js';
 import { SnowBrosEngine } from '../shared/engine.js';
-import { ArcadeRenderer } from './renderer.js';
+import { ArcadeRenderer } from './renderer.js?v=2';
 import { getSprites } from './sprites.js';
 import { audio } from './audio.js';
 import { SnowNetClient } from './net.js';

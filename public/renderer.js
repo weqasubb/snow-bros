@@ -568,12 +568,12 @@ export class ArcadeRenderer {
         if (i < this.snowTrail.length) this.snowTrail[i] = last;
         continue;
       }
-      const ratio = tr.life / tr.maxLife;
+      const ratio = Math.max(0, tr.life / tr.maxLife);
       ctx.fillStyle = tr.golden
         ? `rgba(255, 224, 96, ${(ratio * 0.25).toFixed(2)})`
         : `rgba(255, 255, 255, ${(ratio * 0.24).toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(tr.x, tr.y, tr.r * (0.78 + ratio * 0.2), 0, Math.PI * 2);
+      ctx.arc(tr.x, tr.y, Math.max(0.5, tr.r * (0.78 + ratio * 0.2)), 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -683,22 +683,26 @@ export class ArcadeRenderer {
       this._drawCrescentShot(ctx, s);
     }
 
-    // 10. Iconic Orange Concentric Kick Shockwave Rings (matching Screenshot 1!)
+    // 10. Iconic Orange Concentric Kick Shockwave Rings (guarded against negative radius!)
     if (snap.kickRings) {
-      for (const kr of snap.kickRings) {
-        const alpha = Math.max(0, 1 - kr.t);
-        const baseR = 4 + kr.t * 11;
-        ctx.save();
+      for (let ki = 0; ki < snap.kickRings.length; ki++) {
+        const kr = snap.kickRings[ki];
+        const kt = Math.max(0, Math.min(1, kr.t || 0));
+        const alpha = 1 - kt;
+        if (alpha <= 0.01) continue;
+        const baseR = 4 + kt * 11;
         ctx.globalAlpha = alpha;
         for (let rIdx = 0; rIdx < 3; rIdx++) {
+          const ringR = baseR - rIdx * 2.6;
+          if (ringR <= 0.2) continue;
           ctx.strokeStyle = rIdx === 0 ? '#fff0c2' : rIdx === 1 ? '#ff7b1a' : '#ff3c14';
           ctx.lineWidth = 1.6 - rIdx * 0.35;
           ctx.beginPath();
-          ctx.arc(kr.x, kr.y, baseR - rIdx * 2.6, 0, Math.PI * 2);
+          ctx.arc(kr.x, kr.y, ringR, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
     }
 
     // 11. Hazards (Fire, Bombs, Boulders, Bolts, Rising Bubbles!)
@@ -722,7 +726,7 @@ export class ArcadeRenderer {
         ctx.fill();
         ctx.fillStyle = '#ffe03b';
         ctx.beginPath();
-        ctx.arc(h.x, h.y, h.r - 1.4, 0, Math.PI * 2);
+        ctx.arc(h.x, h.y, Math.max(0.5, h.r - 1.4), 0, Math.PI * 2);
         ctx.fill();
       } else if (h.kind === 'bomb') {
         ctx.fillStyle = '#1b1d2e';
@@ -825,7 +829,7 @@ export class ArcadeRenderer {
 
     ctx.fillStyle = mid;
     ctx.beginPath();
-    ctx.arc(-2.2, 0, s.r - 0.8, -Math.PI * 0.42, Math.PI * 0.42, false);
+    ctx.arc(-2.2, 0, Math.max(0.5, s.r - 0.8), -Math.PI * 0.42, Math.PI * 0.42, false);
     ctx.quadraticCurveTo(1.2, 0, -2.2, -(s.r - 0.8));
     ctx.closePath();
     ctx.fill();
