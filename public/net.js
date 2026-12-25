@@ -62,7 +62,7 @@ export class SnowNetClient {
           this.send({ type: 'reconnect', code: this.roomCode, token: this.token });
         }
         // Send initial ping right away for fast RTT readout
-        this.send({ type: 'ping', t: performance.now() });
+        this._sendPing();
         this._startPing();
         if (!settled) {
           settled = true;
@@ -102,11 +102,18 @@ export class SnowNetClient {
     });
   }
 
+  _sendPing() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const t = Math.round(performance.now() * 10) / 10;
+    if (this.compactV2) this.ws.send(`{"t":"p","n":${t}}`);
+    else this.send({ type: 'ping', t });
+  }
+
   _startPing() {
     this._stopPing();
     this.pingTimer = setInterval(() => {
       if (this.connected && !document.hidden) {
-        this.send({ type: 'ping', t: performance.now() });
+        this._sendPing();
       }
     }, 2500);
   }
@@ -119,6 +126,15 @@ export class SnowNetClient {
   }
 
   _handleMessage(msg) {
+    // Fast path: ultra-compact pong { t: 'q', n }
+    if (msg.t === 'q') {
+      const rawRtt = Math.max(1, Math.round(performance.now() - (msg.n || performance.now())));
+      if (rawRtt < 60000) {
+        this.pingMs = this.pingMs == null ? rawRtt : Math.round(this.pingMs * 0.35 + rawRtt * 0.65);
+        this.handlers.onPing?.(this.pingMs);
+      }
+      return;
+    }
     // Fast path: compact v2 state packet { t: 's', p, d, e, a }
     if (msg.t === 's') {
       const state = unpackSnapshot(msg.d);

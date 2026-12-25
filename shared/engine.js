@@ -659,7 +659,7 @@ export class SnowBrosEngine {
     sb.wallBounces = 0;
     sb.age = 0;
     sb.pushHold = 0;
-    if (!this.noHitstop) this.hitstop = 0.018;
+    // Zero hitstop so pushing/kicking snowballs feels buttery-smooth in both Solo & Online!
     // Iconic concentric orange shockwave impact ring (no stage shake!)
     this.kickRings.push({ x: sb.x - dir * 5, y: sb.y - sb.r, age: 0, life: 0.28 });
     this.emit('kick', { x: sb.x, y: sb.y - sb.r, dir });
@@ -965,32 +965,41 @@ export class SnowBrosEngine {
           continue;
         }
 
+        // Save prevX/prevY BEFORE pushing so horizontal wall collisions never trap/snap the snowball!
+        const prevX = sb.x;
+        const prevY = sb.y;
         let pushed = false;
         for (const p of this.players) {
           if (!p.alive || p.greenTimer > 0) continue;
           const dx = sb.x - p.x;
           const dy = Math.abs((sb.y - sb.r) - (p.y - p.h * 0.5));
-          if (dy < 15 && Math.abs(dx) < sb.r + p.w * 0.55) {
-            const pushingToward = (p.input.right && dx > 0) || (p.input.left && dx < 0);
+          if (dy < 16 && Math.abs(dx) < sb.r + p.w * 0.62) {
+            const pushingToward = (p.input.right && dx >= -2) || (p.input.left && dx <= 2);
             if (pushingToward) {
-              const dir = dx >= 0 ? 1 : -1;
+              const dir = p.input.right ? 1 : -1;
               sb.x += dir * PHYSICS.SNOWBALL_PUSH_SPEED * dt;
               sb.dir = dir;
-              sb.rollAngle += dir * dt * 6;
+              sb.rollAngle += dir * dt * 8;
               sb.pushHold += dt;
               p.pushAnim = 0.14;
               pushed = true;
-              if (sb.pushHold >= 0.24) {
+              if (sb.pushHold >= 0.09) {
+                this.resolveHorizontalWalls(sb, prevX, sb.r);
                 this.launchSnowball(sb, dir, p.id);
+                break;
               }
             }
           }
         }
-        if (!pushed) sb.pushHold = Math.max(0, sb.pushHold - dt * 2);
+        if (!pushed) sb.pushHold = Math.max(0, sb.pushHold - dt * 2.5);
 
-        const prevX = sb.x;
-        const prevY = sb.y;
-        this.resolveHorizontalWalls(sb, prevX, sb.r);
+        if (!sb.rolling) {
+          const hw = this.resolveHorizontalWalls(sb, prevX, sb.r);
+          // If pushed flush against a wall, gently bounce-launch away only if not holding further into wall
+          if (hw !== 0 && sb.pushHold >= 0.09) {
+            this.launchSnowball(sb, -hw, 0);
+          }
+        }
         sb.vy = Math.min(PHYSICS.MAX_FALL, sb.vy + PHYSICS.GRAVITY * dt);
         sb.y += sb.vy * dt;
         this.resolveFloorLanding(sb, prevY, sb.r * 0.72);
@@ -1047,7 +1056,6 @@ export class SnowBrosEngine {
             `${pts}`;
           const col = sb.rollKills >= 3 ? '#ff9f1c' : sb.rollKills === 2 ? '#72efdd' : '#ffe66d';
           this.addScore(sb.kickerId, pts, e.x, e.y - 16, label, col);
-          if (!this.noHitstop) this.hitstop = Math.min(0.045, 0.015 + sb.rollKills * 0.008);
           this.emit('crush', { x: e.x, y: e.y - 8, combo: sb.rollKills });
           this.spawnDrop(e.x, e.y - 6, 0.85, sb.rollKills);
           if (sb.rollKills > this.comboBestThisStage) this.comboBestThisStage = sb.rollKills;
@@ -1354,7 +1362,6 @@ export class SnowBrosEngine {
     if (!b) return;
     b.hp -= amount;
     b.hurtFlash = 0.25;
-    if (!this.noHitstop) this.hitstop = 0.028;
     this.emit('bossHit', { x, y, hp: b.hp, maxHp: b.maxHp });
     this.addScore(attackerId, 500 * amount, x, y - 16, `-${amount}`, '#ff5d8f');
 

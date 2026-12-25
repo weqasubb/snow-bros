@@ -313,6 +313,11 @@ export class RoomManager {
         meta.room.engine.setInput(meta.slot, decodeInput(msg.m));
         return;
       }
+      // Fast path: ultra-compact ping/pong { t: 'p', n }
+      if (msg.t === 'p') {
+        ws._sendFrame(0x1, `{"t":"q","n":${Number(msg.n) || 0}}`);
+        return;
+      }
       if (typeof msg.type !== 'string') return;
       this.handleMessage(ws, msg);
     });
