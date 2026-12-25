@@ -3,6 +3,7 @@ services:
     name: snow-bros-arcade
     runtime: node
     plan: free
+    region: singapore
     buildCommand: node --version
     startCommand: node server/index.js
     healthCheckPath: /health

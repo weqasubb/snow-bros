@@ -8,7 +8,7 @@ import { encodeTextFrame } from './ws.js';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const RECONNECT_GRACE_MS = 45000;
 const SIM_TICK_MS = 1000 / 60;
-const BROADCAST_INTERVAL_MS = 33.3; // Steady ~30Hz (no event-burst bufferbloat!)
+const BROADCAST_INTERVAL_MS = 29.0; // Locks cleanly to every 2nd 16.6ms tick = exact steady 30Hz (no 50ms skips!)
 
 function generateCode(existing) {
   for (let attempt = 0; attempt < 100; attempt++) {

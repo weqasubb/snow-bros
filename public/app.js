@@ -109,8 +109,11 @@ const pred = {
   prevJump: false,
   walkPhase: 0,
   throwAnim: 0,
+  lastJumpAt: 0,
+  lastMoveAt: 0,
   red: false,
   green: false,
+  accum: 0,
 };
 
 // Touch auto-detect
@@ -152,19 +155,23 @@ function resetOnlineSmoothing(snap, recvAt = performance.now()) {
   if (snap) syncLocalPredFromSnap(snap, true);
 }
 
-function syncLocalPredFromSnap(snap, hard = false) {
+function syncLocalPredFromSnap(snap, hard = false, ack = 0) {
   const slot = net.slot;
   if (slot < 0 || !snap || !snap.players) return;
   const p = snap.players[slot];
   if (!p || !p.alive || p.trapped || snap.phase !== 'playing' || pausedForReconnect) {
     pred.active = false;
+    pred.accum = 0;
     return;
   }
+  const now = performance.now();
   const stageChanged = pred.stageNum !== snap.stageNum;
-  const dist = Math.hypot(p.x - pred.x, p.y - pred.y);
   pred.red = p.red;
   pred.green = p.green;
-  if (hard || !pred.active || stageChanged || dist > 30) {
+
+  // Hard reset ONLY on init, stage change, respawn, or massive impossible desync (>90px)
+  const rawDist = Math.hypot(p.x - pred.x, p.y - pred.y);
+  if (hard || !pred.active || stageChanged || rawDist > 90) {
     pred.active = true;
     pred.stageNum = snap.stageNum;
     pred.x = p.x;
@@ -176,14 +183,48 @@ function syncLocalPredFromSnap(snap, hard = false) {
     pred.coyote = p.grounded ? 0.08 : 0;
     pred.walkPhase = p.walkPhase;
     pred.throwAnim = p.throwAnim;
-  } else {
-    // Gentle drift reconciliation — never fights your thumb with sudden rubberbanding!
-    pred.x += (p.x - pred.x) * 0.22;
-    pred.y += (p.y - pred.y) * 0.22;
-    if (p.grounded && !keys.jump) {
-      pred.grounded = true;
-      pred.vy = 0;
+    pred.accum = 0;
+    return;
+  }
+
+  // CRITICAL: If server hasn't acknowledged our latest input state yet,
+  // DO NOT pull the player backward or cancel mid-air jumps!
+  const latestSeq = net.inputSeq || 0;
+  const serverAck = ack || net.lastAckSeq || 0;
+  if (serverAck !== latestSeq) return;
+
+  const rttMs = Math.min(600, Math.max(20, net.pingMs || 120));
+  const halfRttSec = (rttMs * 0.5) / 1000;
+  const moveX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  const speed = pred.red || pred.green ? PHYSICS.PLAYER_FAST_SPEED : PHYSICS.PLAYER_SPEED;
+
+  // Estimate where the server WOULD be if it were caught up to the present moment
+  let expectedX = p.x + moveX * speed * halfRttSec;
+  expectedX = Math.max(ARENA_LEFT + 7, Math.min(ARENA_RIGHT - 7, expectedX));
+
+  const errX = expectedX - pred.x;
+  const idleLong = moveX === 0 && now - pred.lastMoveAt > 180;
+
+  if (idleLong) {
+    // Player is standing still and server is caught up — settle pixel-perfectly
+    pred.x += (p.x - pred.x) * 0.25;
+  } else if (Math.abs(errX) > 6) {
+    // Very gentle drift correction during continuous movement (zero rubberband!)
+    pred.x += errX * 0.08;
+  }
+
+  // Vertical reconciliation: NEVER slam player onto the ground mid-jump!
+  const recentJump = now - pred.lastJumpAt < rttMs + 160;
+  const inAirLocal = !pred.grounded || pred.vy < 0;
+  if (!recentJump && !inAirLocal && p.grounded) {
+    const errY = p.y - pred.y;
+    if (Math.abs(errY) > 2) {
+      pred.y += errY * 0.25;
     }
+  } else if (!recentJump && p.grounded && pred.vy >= 0 && Math.abs(p.y - pred.y) > 44) {
+    pred.y = p.y;
+    pred.vy = 0;
+    pred.grounded = true;
   }
 }
 
@@ -192,69 +233,78 @@ function stepLocalPrediction(dt) {
   const stage = getStage(currOnlineSnap.stageNum);
   const w = PHYSICS.PLAYER_WIDTH;
   const h = PHYSICS.PLAYER_HEIGHT;
-  const justJump = keys.jump && !pred.prevJump;
-  pred.prevJump = keys.jump;
-
-  if (justJump) pred.jumpBuf = 0.11;
-  else pred.jumpBuf = Math.max(0, pred.jumpBuf - dt);
-
-  const moveX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-  const speed = pred.red || pred.green ? PHYSICS.PLAYER_FAST_SPEED : PHYSICS.PLAYER_SPEED;
-  if (moveX !== 0) {
-    pred.dir = moveX;
-    pred.vx = moveX * speed;
-    pred.walkPhase += dt * (pred.red ? 15 : 11);
-  } else {
-    pred.vx = 0;
-    pred.walkPhase = 0;
-  }
+  const now = performance.now();
 
   if (pred.throwAnim > 0) pred.throwAnim = Math.max(0, pred.throwAnim - dt);
   if (keys.attack && pred.throwAnim <= 0) pred.throwAnim = 0.14;
 
-  const prevX = pred.x;
-  const prevY = pred.y;
+  // Fixed-timestep prediction matches server engine identically on 60/90/120Hz phones!
+  pred.accum = Math.min(FIXED_DT * 4, pred.accum + dt);
+  while (pred.accum >= FIXED_DT) {
+    pred.accum -= FIXED_DT;
+    const justJump = keys.jump && !pred.prevJump;
+    pred.prevJump = keys.jump;
 
-  if (pred.green) {
-    const moveY = (keys.down ? 1 : 0) - ((keys.up || keys.jump) ? 1 : 0);
-    pred.vy = moveY !== 0 ? moveY * 112 : -6;
-    pred.x += pred.vx * dt;
-    resolveWallsPred(pred, prevX, w * 0.56, h, stage.walls);
-    pred.y = Math.max(50, Math.min(ARENA_BOTTOM, pred.y + pred.vy * dt));
-    pred.grounded = pred.y >= ARENA_BOTTOM;
-    return;
-  }
+    if (justJump) pred.jumpBuf = 0.11;
+    else pred.jumpBuf = Math.max(0, pred.jumpBuf - FIXED_DT);
 
-  if (pred.grounded) pred.coyote = 0.08;
-  else pred.coyote = Math.max(0, pred.coyote - dt);
+    const moveX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    const speed = pred.red || pred.green ? PHYSICS.PLAYER_FAST_SPEED : PHYSICS.PLAYER_SPEED;
+    if (moveX !== 0) {
+      pred.dir = moveX;
+      pred.vx = moveX * speed;
+      pred.walkPhase += FIXED_DT * (pred.red ? 15 : 11);
+      pred.lastMoveAt = now;
+    } else {
+      pred.vx = 0;
+      pred.walkPhase = 0;
+    }
 
-  if (pred.jumpBuf > 0 && pred.coyote > 0) {
-    pred.vy = pred.red ? PHYSICS.PLAYER_FAST_JUMP_VEL : PHYSICS.PLAYER_JUMP_VEL;
+    const prevX = pred.x;
+    const prevY = pred.y;
+
+    if (pred.green) {
+      const moveY = (keys.down ? 1 : 0) - ((keys.up || keys.jump) ? 1 : 0);
+      pred.vy = moveY !== 0 ? moveY * 112 : -6;
+      pred.x += pred.vx * FIXED_DT;
+      resolveWallsPred(pred, prevX, w * 0.56, h, stage.walls);
+      pred.y = Math.max(50, Math.min(ARENA_BOTTOM, pred.y + pred.vy * FIXED_DT));
+      pred.grounded = pred.y >= ARENA_BOTTOM;
+      continue;
+    }
+
+    if (pred.grounded) pred.coyote = 0.08;
+    else pred.coyote = Math.max(0, pred.coyote - FIXED_DT);
+
+    if (pred.jumpBuf > 0 && pred.coyote > 0) {
+      pred.vy = pred.red ? PHYSICS.PLAYER_FAST_JUMP_VEL : PHYSICS.PLAYER_JUMP_VEL;
+      pred.grounded = false;
+      pred.coyote = 0;
+      pred.jumpBuf = 0;
+      pred.lastJumpAt = now;
+    }
+
+    pred.x += pred.vx * FIXED_DT;
+    resolveWallsPred(pred, prevX, w * 0.46, h, stage.walls);
+
+    pred.vy = Math.min(PHYSICS.MAX_FALL, pred.vy + PHYSICS.GRAVITY * FIXED_DT);
+    pred.y += pred.vy * FIXED_DT;
+
     pred.grounded = false;
-    pred.coyote = 0;
-    pred.jumpBuf = 0;
-  }
-
-  pred.x += pred.vx * dt;
-  resolveWallsPred(pred, prevX, w * 0.46, h, stage.walls);
-
-  pred.vy = Math.min(PHYSICS.MAX_FALL, pred.vy + PHYSICS.GRAVITY * dt);
-  pred.y += pred.vy * dt;
-
-  pred.grounded = false;
-  if (pred.y >= ARENA_BOTTOM) {
-    pred.y = ARENA_BOTTOM;
-    pred.vy = 0;
-    pred.grounded = true;
-  } else if (pred.vy >= 0) {
-    const halfW = w * 0.42;
-    for (let i = 0; i < stage.ledges.length; i++) {
-      const l = stage.ledges[i];
-      if (pred.x + halfW > l.x + 1 && pred.x - halfW < l.x + l.w - 1 && prevY <= l.y + 4 && pred.y >= l.y) {
-        pred.y = l.y;
-        pred.vy = 0;
-        pred.grounded = true;
-        break;
+    if (pred.y >= ARENA_BOTTOM) {
+      pred.y = ARENA_BOTTOM;
+      pred.vy = 0;
+      pred.grounded = true;
+    } else if (pred.vy >= 0) {
+      const halfW = w * 0.42;
+      for (let i = 0; i < stage.ledges.length; i++) {
+        const l = stage.ledges[i];
+        if (pred.x + halfW > l.x + 1 && pred.x - halfW < l.x + l.w - 1 && prevY <= l.y + 4 && pred.y >= l.y) {
+          pred.y = l.y;
+          pred.vy = 0;
+          pred.grounded = true;
+          break;
+        }
       }
     }
   }
@@ -422,8 +472,8 @@ const net = new SnowNetClient({
     const now = msg.recvAt || performance.now();
     if (currOnlineSnap) {
       const gap = now - snapRecvAt;
-      if (gap >= 14 && gap <= 120) {
-        snapInterval = snapInterval * 0.65 + gap * 0.35;
+      if (gap >= 16 && gap <= 95) {
+        snapInterval = snapInterval * 0.7 + gap * 0.3;
       }
       prevOnlineSnap = currOnlineSnap;
     } else {
@@ -432,7 +482,7 @@ const net = new SnowNetClient({
     currOnlineSnap = msg.state;
     snapRecvAt = now;
     pausedForReconnect = Boolean(msg.pausedForReconnect);
-    syncLocalPredFromSnap(msg.state, false);
+    syncLocalPredFromSnap(msg.state, false, msg.ack || 0);
 
     $('reconnectBanner').textContent = 'Partner disconnected — waiting up to 45s to reconnect...';
     $('reconnectBanner').hidden = !pausedForReconnect;
