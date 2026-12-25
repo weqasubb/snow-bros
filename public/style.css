@@ -31,7 +31,9 @@ html, body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
-  background: radial-gradient(circle at 50% 25%, #16294e 0%, #091022 60%, #050811 100%);
+  background:
+    radial-gradient(ellipse 75% 65% at 50% 42%, rgba(42, 118, 198, 0.24) 0%, transparent 70%),
+    radial-gradient(circle at 50% 15%, #162a52 0%, #091022 58%, #04070e 100%);
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -89,12 +91,15 @@ html, body {
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.4px;
   color: var(--accent);
-  background: rgba(10, 18, 38, 0.85);
-  border: 1px solid rgba(114, 239, 221, 0.35);
-  padding: 2px 9px;
+  background: linear-gradient(180deg, rgba(16, 28, 56, 0.88) 0%, rgba(8, 15, 32, 0.9) 100%);
+  border: 1px solid rgba(114, 239, 221, 0.42);
+  padding: 3px 10px;
   border-radius: 999px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   white-space: nowrap;
 }
 
@@ -116,29 +121,33 @@ html, body {
 }
 
 .icon-btn {
-  width: 30px;
-  height: 28px;
-  border-radius: 7px;
-  border: 1px solid rgba(158, 184, 217, 0.32);
-  background: rgba(22, 36, 68, 0.82);
+  width: 32px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid rgba(178, 212, 248, 0.36);
+  background: linear-gradient(180deg, rgba(36, 58, 102, 0.86) 0%, rgba(16, 28, 56, 0.9) 100%);
   color: #fff;
   font-size: 14px;
   cursor: pointer;
   display: grid;
   place-items: center;
   padding: 0;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.18);
   touch-action: manipulation;
 }
 .icon-btn.text-btn {
   width: auto;
-  padding: 0 7px;
+  padding: 0 8px;
   font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.6px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
   color: var(--gold);
   font-family: inherit;
 }
-.icon-btn:active { transform: scale(0.92); }
+.icon-btn:active {
+  transform: translateY(1px) scale(0.93);
+  border-color: var(--accent);
+}
 
 /* Stage wrapper maximizes the arcade canvas cleanly in both orientations */
 .stage-wrap {
@@ -158,9 +167,9 @@ html, body {
   max-width: 100%;
   max-height: 100%;
   aspect-ratio: 4 / 3;
-  border: 2px solid #2d4e82;
-  border-radius: 8px;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(114, 239, 221, 0.12);
+  border: 2px solid #355e9c;
+  border-radius: 10px;
+  box-shadow: 0 16px 46px rgba(0, 0, 0, 0.78), 0 0 28px rgba(72, 168, 255, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.15);
   overflow: hidden;
   background: #0c1224;
   transform: translateZ(0);
@@ -193,11 +202,14 @@ html, body {
 .title-card, .panel-card {
   width: 100%;
   max-width: 420px;
-  background: var(--panel);
-  border: 2px solid var(--accent);
-  border-radius: 14px;
-  padding: 16px;
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(18, 32, 64, 0.96) 0%, rgba(9, 16, 36, 0.97) 100%);
+  border: 2px solid rgba(114, 239, 221, 0.78);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.84),
+    0 0 32px rgba(114, 239, 221, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
   text-align: center;
 }
 
@@ -249,32 +261,34 @@ html, body {
 
 .btn {
   border: 0;
-  border-radius: 9px;
-  padding: 11px 14px;
+  border-radius: 11px;
+  padding: 12px 16px;
   font-family: inherit;
   font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.7px;
+  font-weight: 900;
+  letter-spacing: 0.8px;
   cursor: pointer;
   touch-action: manipulation;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.18);
 }
 .btn:active { transform: translateY(2px) scale(0.98); }
 .btn-sm { padding: 7px 10px; font-size: 11px; }
 
 .btn-primary {
-  background: linear-gradient(180deg, #ffe66d 0%, #f4a261 100%);
-  color: #151226;
-  box-shadow: 0 3px 0 #9e4b14;
+  background: linear-gradient(180deg, #fff08a 0%, #ffc83d 48%, #f2913d 100%);
+  color: #191126;
+  box-shadow: 0 4px 0 #9e4b14, 0 8px 18px rgba(244, 162, 97, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.65);
 }
 .btn-accent {
-  background: linear-gradient(180deg, #72efdd 0%, #2a9d8f 100%);
-  color: #091c22;
-  box-shadow: 0 3px 0 #14534c;
+  background: linear-gradient(180deg, #98fff0 0%, #48dfc8 50%, #249b8d 100%);
+  color: #061c22;
+  box-shadow: 0 4px 0 #13544c, 0 8px 18px rgba(114, 239, 221, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.58);
 }
 .btn-secondary {
-  background: rgba(58, 90, 140, 0.7);
+  background: linear-gradient(180deg, rgba(64, 98, 152, 0.84) 0%, rgba(36, 58, 98, 0.88) 100%);
   color: #f4fbff;
-  border: 1px solid rgba(158, 184, 217, 0.38);
+  border: 1px solid rgba(158, 184, 217, 0.44);
+  box-shadow: 0 3px 0 rgba(12, 22, 44, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .stage-jump-row {
@@ -447,13 +461,13 @@ select:focus, input[type="text"]:focus {
   line-height: 1.5;
 }
 
-/* Mobile Touch Controls — ZERO transition lag for instant response! */
+/* Mobile Touch Controls — Premium Arcade Keycaps, Bigger, Higher & ZERO transition lag! */
 .touch-controls {
   display: none;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px 18px;
+  padding: 10px 14px max(44px, calc(env(safe-area-inset-bottom) + 30px));
   gap: 12px;
   touch-action: none;
 }
@@ -470,44 +484,66 @@ select:focus, input[type="text"]:focus {
 }
 
 .touch-btn {
-  border-radius: 18px;
-  border: 2px solid rgba(255, 255, 255, 0.34);
-  background: rgba(26, 46, 86, 0.72);
-  color: #f4fbff;
+  border-radius: 22px;
+  border: 2px solid rgba(205, 230, 255, 0.48);
+  background: linear-gradient(180deg, rgba(64, 102, 168, 0.82) 0%, rgba(22, 38, 74, 0.88) 100%);
+  color: #f6fcff;
   font-family: inherit;
   font-weight: 900;
-  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.55);
+  box-shadow:
+    0 6px 0 rgba(7, 14, 30, 0.72),
+    0 10px 22px rgba(0, 0, 0, 0.45),
+    inset 0 2px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.28);
   touch-action: none;
   cursor: pointer;
   transform: translateZ(0);
   will-change: transform;
 }
 .touch-btn.pressed {
-  transform: translate3d(0, 3px, 0) scale(0.95);
-  background: rgba(114, 239, 221, 0.56);
+  transform: translate3d(0, 4px, 0) scale(0.96);
+  background: linear-gradient(180deg, rgba(132, 248, 232, 0.82) 0%, rgba(44, 178, 176, 0.88) 100%);
   border-color: #ffffff;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45), 0 0 14px rgba(114, 239, 221, 0.55);
+  color: #061b22;
+  text-shadow: none;
+  box-shadow:
+    0 2px 0 rgba(7, 14, 30, 0.72),
+    0 0 18px rgba(114, 239, 221, 0.68),
+    inset 0 2px 0 rgba(255, 255, 255, 0.65);
 }
 
 .dir-btn {
-  width: 74px;
-  height: 68px;
-  font-size: 26px;
+  width: 82px;
+  height: 76px;
+  font-size: 28px;
 }
 
 .action-btn {
-  width: 76px;
-  height: 70px;
-  font-size: 13px;
-  letter-spacing: 0.6px;
+  width: 84px;
+  height: 78px;
+  font-size: 14px;
+  letter-spacing: 0.8px;
+  border-radius: 50%;
 }
 .btn-snow {
-  background: rgba(34, 114, 248, 0.72);
-  border-color: rgba(144, 224, 239, 0.85);
+  background: linear-gradient(180deg, rgba(66, 172, 255, 0.88) 0%, rgba(20, 88, 214, 0.92) 100%);
+  border-color: rgba(176, 236, 255, 0.9);
+  box-shadow:
+    0 6px 0 rgba(8, 36, 98, 0.8),
+    0 10px 22px rgba(24, 118, 255, 0.34),
+    inset 0 2px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -3px 8px rgba(8, 42, 122, 0.45);
 }
 .btn-jump {
-  background: rgba(242, 62, 98, 0.72);
-  border-color: rgba(255, 194, 209, 0.85);
+  background: linear-gradient(180deg, rgba(255, 102, 138, 0.9) 0%, rgba(206, 30, 74, 0.93) 100%);
+  border-color: rgba(255, 208, 220, 0.92);
+  box-shadow:
+    0 6px 0 rgba(102, 14, 38, 0.82),
+    0 10px 22px rgba(255, 62, 106, 0.34),
+    inset 0 2px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -3px 8px rgba(120, 14, 42, 0.45);
+  margin-bottom: 12px;
 }
 
 /* =====================================================================
@@ -521,15 +557,15 @@ select:focus, input[type="text"]:focus {
   .canvas-frame {
     width: 100%;
     height: auto;
-    border-radius: 6px;
+    border-radius: 8px;
     border-width: 2px;
   }
   #app.mode-play .stage-wrap {
     align-items: flex-start;
-    padding-top: 8px;
+    padding-top: 10px;
   }
   .touch-controls {
-    padding: 14px 14px max(22px, env(safe-area-inset-bottom));
+    padding: 10px 14px max(54px, calc(env(safe-area-inset-bottom) + 38px));
   }
   #btnScreenSize {
     display: none;
@@ -608,12 +644,12 @@ select:focus, input[type="text"]:focus {
     aspect-ratio: 4 / 3;
   }
 
-  /* Non-overlapping left/right thumb controls placed cleanly in side margins */
+  /* Non-overlapping bigger & higher thumb controls in side margins */
   #app.show-touch.mode-play .touch-controls {
     position: fixed;
-    left: max(8px, env(safe-area-inset-left));
-    right: max(8px, env(safe-area-inset-right));
-    bottom: max(10px, env(safe-area-inset-bottom));
+    left: max(10px, env(safe-area-inset-left));
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(32px, calc(env(safe-area-inset-bottom) + 22px));
     padding: 0;
     pointer-events: none;
     z-index: 30;
@@ -623,23 +659,26 @@ select:focus, input[type="text"]:focus {
     gap: 10px;
   }
   .dir-btn {
-    width: 60px;
-    height: 58px;
-    font-size: 22px;
-    opacity: 0.78;
-    border-radius: 16px;
+    width: 70px;
+    height: 68px;
+    font-size: 25px;
+    opacity: 0.86;
+    border-radius: 20px;
   }
   .action-btn {
-    width: 62px;
-    height: 58px;
-    font-size: 11px;
-    opacity: 0.8;
-    border-radius: 16px;
+    width: 72px;
+    height: 70px;
+    font-size: 12px;
+    opacity: 0.9;
+    border-radius: 50%;
+  }
+  .btn-jump {
+    margin-bottom: 16px;
   }
 
   /* Compact title card in short landscape screens so nothing clips */
   .title-card, .panel-card {
-    padding: 12px 14px;
+    padding: 12px 16px;
     max-height: 94dvh;
     overflow-y: auto;
   }
@@ -658,7 +697,11 @@ select:focus, input[type="text"]:focus {
 
 /* Even tighter phones in landscape height <= 430px */
 @media (orientation: landscape) and (max-height: 430px) {
-  .dir-btn { width: 52px; height: 52px; font-size: 19px; }
-  .action-btn { width: 54px; height: 52px; font-size: 10px; }
-  .touch-pad-left, .touch-pad-right { gap: 6px; }
+  #app.show-touch.mode-play .touch-controls {
+    bottom: max(26px, calc(env(safe-area-inset-bottom) + 18px));
+  }
+  .dir-btn { width: 64px; height: 62px; font-size: 23px; border-radius: 18px; }
+  .action-btn { width: 66px; height: 64px; font-size: 11px; }
+  .btn-jump { margin-bottom: 12px; }
+  .touch-pad-left, .touch-pad-right { gap: 8px; }
 }
