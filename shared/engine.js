@@ -307,6 +307,8 @@ export class SnowBrosEngine {
   }
 
   step(dt) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    dt = Math.min(0.05, dt);
     this.time += dt;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 18);
 
@@ -318,7 +320,7 @@ export class SnowBrosEngine {
     }
 
     if (this.hitstop > 0) {
-      this.hitstop = Math.max(0, this.hitstop - dt);
+      this.hitstop = Math.min(0.15, Math.max(0, this.hitstop - dt));
       return;
     }
 
@@ -330,12 +332,14 @@ export class SnowBrosEngine {
     }
 
     if (this.phase === 'stage_intro') {
+      if (!Number.isFinite(this.phaseTimer)) this.phaseTimer = 0;
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) this.phase = 'playing';
       return;
     }
 
     if (this.phase === 'stage_clear') {
+      if (!Number.isFinite(this.phaseTimer)) this.phaseTimer = 0;
       this.phaseTimer -= dt;
       this.players.forEach((p) => {
         if (p.alive) p.walkPhase += dt * 10;
@@ -444,10 +448,11 @@ export class SnowBrosEngine {
       ent.x = ARENA_RIGHT - halfW;
       return 1;
     }
+    const entH = ent.h || (ent.r ? ent.r * 2 : 16);
     for (const w of this.stage.walls) {
-      if (ent.y > w.y + 2 && ent.y - (ent.h || 16) < w.y + w.h - 2) {
+      if (ent.y > w.y + 2 && ent.y - entH < w.y + w.h - 2) {
         if (ent.x + halfW > w.x && ent.x - halfW < w.x + w.w) {
-          if (prevX <= w.x) {
+          if (prevX <= w.x + w.w * 0.5) {
             ent.x = w.x - halfW;
             return 1;
           } else {
@@ -539,10 +544,10 @@ export class SnowBrosEngine {
       // Stage 50 Rock Bubbles trap state: float up toward ceiling spikes!
       if (p.trappedTimer > 0) {
         p.trappedTimer -= dt;
-        p.y -= 28 * dt;
+        p.y = Math.max(ARENA_TOP + p.h, p.y - 28 * dt);
         if (justJump || justAttack) {
           p.trappedShake += 1;
-          p.y += 4;
+          p.y = Math.min(ARENA_BOTTOM, p.y + 4);
           if (p.trappedShake >= 4) {
             p.trappedTimer = 0;
             p.trappedShake = 0;
@@ -552,7 +557,12 @@ export class SnowBrosEngine {
         }
         if (p.y - p.h <= ARENA_TOP + 8 && this.stage.spikedCeiling) {
           p.trappedTimer = 0;
+          p.trappedShake = 0;
+          p.vy = 40;
           this.killPlayer(p);
+        } else if (p.trappedTimer <= 0) {
+          p.trappedShake = 0;
+          p.vy = 20;
         }
         continue;
       }
@@ -646,6 +656,7 @@ export class SnowBrosEngine {
     sb.kickerId = kickerId;
     sb.rollKills = 0;
     sb.wallBouncesBottom = 0;
+    sb.wallBounces = 0;
     sb.age = 0;
     sb.pushHold = 0;
     this.hitstop = 0.032;
@@ -797,6 +808,7 @@ export class SnowBrosEngine {
         rollKills: 0,
         rollAngle: 0,
         wallBouncesBottom: 0,
+        wallBounces: 0,
         age: 0,
         pushHold: 0,
         shake: 0.18,
@@ -997,16 +1009,24 @@ export class SnowBrosEngine {
       const hitWall = this.resolveHorizontalWalls(sb, prevX, sb.r);
       if (hitWall !== 0) {
         sb.dir = -hitWall;
+        sb.wallBounces = (sb.wallBounces || 0) + 1;
         this.shake = Math.max(this.shake, 2.2);
         this.emit('bounce', { x: sb.x, y: sb.y - sb.r });
 
         if (sb.y >= ARENA_BOTTOM - 2) {
           sb.wallBouncesBottom += 1;
           if (sb.wallBouncesBottom >= 2 || sb.age > 4.2) {
-            this.burstSnowball(sb, i);
+            this.burstSnowball(sb);
             continue;
           }
+        } else if (sb.wallBounces >= 5 || sb.age > 5.0) {
+          // Guard against snowballs trapped bouncing forever between upper walls!
+          this.burstSnowball(sb);
+          continue;
         }
+      } else if (sb.age > 6.5) {
+        this.burstSnowball(sb);
+        continue;
       }
 
       sb.vy = Math.min(PHYSICS.MAX_FALL, sb.vy + PHYSICS.GRAVITY * dt);
@@ -1055,7 +1075,8 @@ export class SnowBrosEngine {
         const dx = other.x - sb.x;
         const dy = other.y - sb.y;
         const dist = Math.hypot(dx, dy);
-        if (dist < sb.r + other.r - 1) {
+        const minDist = sb.r + other.r - 1;
+        if (dist < minDist) {
           if (!other.rolling) {
             other.rolling = true;
             other.dir = sb.dir;
@@ -1064,12 +1085,21 @@ export class SnowBrosEngine {
             other.kickerId = sb.kickerId;
             other.rollKills = sb.rollKills;
             other.wallBouncesBottom = 0;
+            other.wallBounces = 0;
             other.age = 0;
+            other.x = clamp(other.x + sb.dir * 3, ARENA_LEFT + other.r, ARENA_RIGHT - other.r);
             this.kickRings.push({ x: other.x, y: other.y - other.r, age: 0, life: 0.28 });
             this.emit('kick', { x: other.x, y: other.y - other.r, dir: sb.dir });
-          } else if (other.dir !== sb.dir) {
+          } else if (k < i && other.dir !== sb.dir) {
+            // Process each colliding pair ONCE and separate so they can never jitter/lock stuck!
+            const sep = (minDist - dist) * 0.5 + 1;
+            const pushSign = dx >= 0 ? 1 : -1;
+            sb.x = clamp(sb.x - pushSign * sep, ARENA_LEFT + sb.r, ARENA_RIGHT - sb.r);
+            other.x = clamp(other.x + pushSign * sep, ARENA_LEFT + other.r, ARENA_RIGHT - other.r);
             other.dir = -other.dir;
             sb.dir = -sb.dir;
+            sb.wallBounces = (sb.wallBounces || 0) + 1;
+            other.wallBounces = (other.wallBounces || 0) + 1;
           }
         }
       }
@@ -1084,7 +1114,10 @@ export class SnowBrosEngine {
         )) {
           this.kickRings.push({ x: sb.x, y: sb.y - sb.r, age: 0, life: 0.34 });
           this.damageBoss(b, 3, sb.kickerId, sb.x, sb.y - sb.r);
-          this.burstSnowball(sb, i);
+          // If damageBoss defeated the last boss, this.snowballs is already cleared.
+          if (this.bosses.length > 0) {
+            this.burstSnowball(sb);
+          }
           hitBoss = true;
           break;
         }
@@ -1112,8 +1145,10 @@ export class SnowBrosEngine {
     }
   }
 
-  burstSnowball(sb, index) {
-    this.snowballs.splice(index, 1);
+  burstSnowball(sb, index = -1) {
+    const actualIdx = index >= 0 && this.snowballs[index] === sb ? index : this.snowballs.indexOf(sb);
+    if (actualIdx === -1) return;
+    this.snowballs.splice(actualIdx, 1);
     const bonus = sb.rollKills >= 3 ? 2500 : sb.rollKills === 2 ? 1200 : sb.enemyScore;
     this.addScore(sb.kickerId, bonus, sb.x, sb.y - 16, sb.rollKills >= 2 ? `BONUS ${bonus}` : null, '#a8f9ff');
     this.spawnDrop(sb.x, sb.y - 10, 1.0, sb.rollKills + 1);

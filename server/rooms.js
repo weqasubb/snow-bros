@@ -82,7 +82,7 @@ class GameRoom {
     slot.disconnectedAt = Date.now();
     if (this.engine.players[slotIdx]) {
       this.engine.players[slotIdx].disconnected = true;
-      this.engine.players[slotIdx].input = { left: false, right: false, jump: false, attack: false };
+      this.engine.players[slotIdx].input = { left: false, right: false, up: false, down: false, jump: false, attack: false };
     }
     this.broadcastRoomState();
 
@@ -302,6 +302,10 @@ export class RoomManager {
           ws.sendJSON({ type: 'error', message: `Room "${code}" not found.` });
           return;
         }
+        const prev = this.clientMeta.get(ws);
+        if (prev && prev.room && prev.room !== room) {
+          this._leaveCurrent(ws, true);
+        }
         const joined = room.addPlayer(ws, msg.name, msg.token || null);
         if (!joined) {
           ws.sendJSON({ type: 'error', message: `Room "${code}" is full (2/2 players).` });
@@ -328,6 +332,10 @@ export class RoomManager {
           ws.sendJSON({ type: 'reconnect_failed' });
           return;
         }
+        const prev = this.clientMeta.get(ws);
+        if (prev && prev.room && prev.room !== room) {
+          this._leaveCurrent(ws, true);
+        }
         const joined = room.addPlayer(ws, msg.name, msg.token);
         if (!joined || !joined.reconnected) {
           ws.sendJSON({ type: 'reconnect_failed' });
@@ -349,7 +357,7 @@ export class RoomManager {
       case 'quick_match': {
         this._leaveCurrent(ws, true);
         // Clean dead entries
-        this.quickQueue = this.quickQueue.filter((item) => !item.ws.closed);
+        this.quickQueue = this.quickQueue.filter((item) => !item.ws.closed && !item.ws.socket?.destroyed);
         if (this.quickQueue.length > 0) {
           const partner = this.quickQueue.shift();
           const room = this._createRoom(false);

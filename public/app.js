@@ -7,6 +7,21 @@ import { getSprites } from './sprites.js';
 import { audio } from './audio.js';
 import { SnowNetClient } from './net.js';
 
+// Polyfill CanvasRenderingContext2D.roundRect for older Android WebViews
+if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r = 0) {
+    const rad = Array.isArray(r) ? r[0] : r;
+    const clamped = Math.max(0, Math.min(rad, Math.abs(w) / 2, Math.abs(h) / 2));
+    this.moveTo(x + clamped, y);
+    this.arcTo(x + w, y, x + w, y + h, clamped);
+    this.arcTo(x + w, y + h, x, y + h, clamped);
+    this.arcTo(x, y + h, x, y, clamped);
+    this.arcTo(x, y, x + w, y, clamped);
+    this.closePath();
+    return this;
+  };
+}
+
 const $ = (id) => document.getElementById(id);
 
 const appEl = $('app');
@@ -59,6 +74,7 @@ const keys = { left: false, right: false, up: false, down: false, jump: false, a
 
 function setMode(next) {
   mode = next;
+  clearInputs();
   appEl.classList.toggle('mode-play', next === 'solo' || next === 'online');
   appEl.classList.toggle('mode-menu', next === 'menu');
   $('btnPause').hidden = next === 'menu';
@@ -66,6 +82,7 @@ function setMode(next) {
 }
 
 function showOverlay(id) {
+  if (id) clearInputs();
   ['overlayTitle', 'overlayOnline', 'overlayPause', 'overlayEnd'].forEach((k) => {
     $(k).hidden = k !== id;
   });
@@ -82,6 +99,10 @@ const net = new SnowNetClient({
   onStatus: (status) => {
     if (status === 'connected') {
       showError('');
+      $('reconnectBanner').hidden = true;
+    } else if (status === 'disconnected' && mode === 'online') {
+      $('reconnectBanner').textContent = 'Connection lost — reconnecting...';
+      $('reconnectBanner').hidden = false;
     }
   },
   onPing: (ms) => {
@@ -128,13 +149,27 @@ const net = new SnowNetClient({
   },
   onState: (msg) => {
     latestOnlineSnap = msg.state;
+    $('reconnectBanner').textContent = 'Partner disconnected — waiting up to 45s to reconnect...';
     $('reconnectBanner').hidden = !msg.pausedForReconnect;
     if (msg.events && msg.events.length) handleEvents(msg.events);
     if (msg.state.phase === 'gameover' || msg.state.phase === 'victory') {
-      showEndScreen(msg.state);
-    } else if (mode === 'online' && !paused) {
+      if ($('overlayEnd').hidden) showEndScreen(msg.state);
+    } else if (mode === 'online' && !paused && $('overlayPause').hidden) {
       audio.startBGM(msg.state.boss ? 'boss' : 'normal');
     }
+  },
+  onReconnectFailed: () => {
+    latestOnlineSnap = null;
+    $('reconnectBanner').hidden = true;
+    if (mode === 'online') {
+      audio.stopBGM();
+      setMode('menu');
+      showOverlay('overlayOnline');
+    }
+    $('lobbyRoom').hidden = true;
+    $('lobbySearching').hidden = true;
+    $('lobbySetup').hidden = false;
+    showError('Session expired — please create or join a room again.');
   },
   onError: (message) => {
     showError(message);
@@ -385,6 +420,25 @@ window.addEventListener('keyup', (e) => {
 // === MULTI-TOUCH CONTROLS (supports sliding thumb smoothly Left<->Right!) ===
 const touchBtns = Array.from(document.querySelectorAll('.touch-btn'));
 
+function clearInputs() {
+  keys.left = false;
+  keys.right = false;
+  keys.up = false;
+  keys.down = false;
+  keys.jump = false;
+  keys.attack = false;
+  touchBtns.forEach((b) => b.classList.remove('pressed'));
+  if (mode === 'online' && lastSentInput !== '000000') {
+    lastSentInput = '000000';
+    net.sendInput(keys);
+  }
+}
+
+window.addEventListener('blur', clearInputs);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearInputs();
+});
+
 function updateTouches(e) {
   if (e.cancelable) e.preventDefault();
   audio.unlock();
@@ -397,7 +451,10 @@ function updateTouches(e) {
       next[btn.dataset.key] = true;
     }
   }
-  Object.assign(keys, next);
+  keys.left = next.left;
+  keys.right = next.right;
+  keys.jump = next.jump;
+  keys.attack = next.attack;
   touchBtns.forEach((b) => b.classList.toggle('pressed', Boolean(next[b.dataset.key])));
 }
 
@@ -406,22 +463,24 @@ const touchZone = $('touchControls');
   touchZone.addEventListener(evName, updateTouches, { passive: false });
 });
 
-// Mouse fallback for desktop testing of touch buttons
-touchBtns.forEach((btn) => {
-  const k = btn.dataset.key;
-  btn.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    audio.unlock();
-    keys[k] = true;
-    btn.classList.add('pressed');
+// Mouse fallback for desktop testing of touch buttons (skipped on real touch devices to prevent double triggers)
+if (!isTouchDevice) {
+  touchBtns.forEach((btn) => {
+    const k = btn.dataset.key;
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      audio.unlock();
+      keys[k] = true;
+      btn.classList.add('pressed');
+    });
+    const release = () => {
+      keys[k] = false;
+      btn.classList.remove('pressed');
+    };
+    btn.addEventListener('mouseup', release);
+    btn.addEventListener('mouseleave', release);
   });
-  const release = () => {
-    keys[k] = false;
-    btn.classList.remove('pressed');
-  };
-  btn.addEventListener('mouseup', release);
-  btn.addEventListener('mouseleave', release);
-});
+}
 
 // === MAIN RENDER & SIMULATION LOOP ===
 let lastTime = performance.now();
@@ -429,59 +488,70 @@ let accumulator = 0;
 let demoAiTick = 0;
 
 function frame(now) {
-  const dt = Math.min(0.08, (now - lastTime) / 1000);
-  lastTime = now;
+  try {
+    const rawDt = (now - lastTime) / 1000;
+    lastTime = now;
+    const dt = Number.isFinite(rawDt) && rawDt > 0 ? Math.min(0.05, rawDt) : FIXED_DT;
 
-  if (mode === 'menu') {
-    // Lively animated background arcade attract demo!
-    demoAiTick += dt;
-    demoEngine.setInput(0, {
-      left: Math.sin(demoAiTick * 1.1) < -0.2,
-      right: Math.sin(demoAiTick * 1.1) > 0.2,
-      jump: Math.sin(demoAiTick * 3.1) > 0.85,
-      attack: Math.sin(demoAiTick * 4.5) > 0.4,
-    });
-    demoEngine.setInput(1, {
-      left: Math.cos(demoAiTick * 1.3) < -0.2,
-      right: Math.cos(demoAiTick * 1.3) > 0.2,
-      jump: Math.cos(demoAiTick * 2.7) > 0.85,
-      attack: Math.cos(demoAiTick * 4.1) > 0.4,
-    });
-    accumulator += dt;
-    while (accumulator >= FIXED_DT) {
-      demoEngine.step(FIXED_DT);
-      handleEvents(demoEngine.consumeEvents());
-      if (demoEngine.phase === 'gameover') demoEngine.resetGame({ coOp: true, startStage: 1 });
-      accumulator -= FIXED_DT;
-    }
-    renderer.render(demoEngine.getSnapshot(), dt);
-  } else if (mode === 'solo') {
-    if (!paused) {
-      localEngine.setInput(0, keys);
-      accumulator += dt;
+    if (mode === 'menu') {
+      // Lively animated background arcade attract demo!
+      demoAiTick += dt;
+      demoEngine.setInput(0, {
+        left: Math.sin(demoAiTick * 1.1) < -0.2,
+        right: Math.sin(demoAiTick * 1.1) > 0.2,
+        jump: Math.sin(demoAiTick * 3.1) > 0.85,
+        attack: Math.sin(demoAiTick * 4.5) > 0.4,
+      });
+      demoEngine.setInput(1, {
+        left: Math.cos(demoAiTick * 1.3) < -0.2,
+        right: Math.cos(demoAiTick * 1.3) > 0.2,
+        jump: Math.cos(demoAiTick * 2.7) > 0.85,
+        attack: Math.cos(demoAiTick * 4.1) > 0.4,
+      });
+      accumulator = Math.min(FIXED_DT * 4, accumulator + dt);
       while (accumulator >= FIXED_DT) {
-        localEngine.step(FIXED_DT);
-        handleEvents(localEngine.consumeEvents());
+        demoEngine.step(FIXED_DT);
+        handleEvents(demoEngine.consumeEvents());
+        if (demoEngine.phase === 'gameover') demoEngine.resetGame({ coOp: true, startStage: 1 });
         accumulator -= FIXED_DT;
       }
-      audio.startBGM(localEngine.boss ? 'boss' : 'normal');
-      if (localEngine.phase === 'gameover' || localEngine.phase === 'victory') {
-        if ($('overlayEnd').hidden) showEndScreen(localEngine.getSnapshot());
+      renderer.render(demoEngine.getSnapshot(), dt);
+    } else if (mode === 'solo') {
+      if (!paused) {
+        localEngine.setInput(0, keys);
+        if (localEngine.phase === 'gameover' || localEngine.phase === 'victory') {
+          if ($('overlayEnd').hidden) showEndScreen(localEngine.getSnapshot());
+        } else {
+          accumulator = Math.min(FIXED_DT * 4, accumulator + dt);
+          while (accumulator >= FIXED_DT) {
+            localEngine.step(FIXED_DT);
+            handleEvents(localEngine.consumeEvents());
+            accumulator -= FIXED_DT;
+          }
+          if (localEngine.phase === 'gameover' || localEngine.phase === 'victory') {
+            if ($('overlayEnd').hidden) showEndScreen(localEngine.getSnapshot());
+          } else {
+            audio.startBGM(localEngine.boss ? 'boss' : 'normal');
+          }
+        }
+      }
+      renderer.render(localEngine.getSnapshot(), dt);
+    } else if (mode === 'online') {
+      const serialized = `${keys.left ? 1 : 0}${keys.right ? 1 : 0}${keys.up ? 1 : 0}${keys.down ? 1 : 0}${keys.jump ? 1 : 0}${keys.attack ? 1 : 0}`;
+      if (serialized !== lastSentInput) {
+        lastSentInput = serialized;
+        net.sendInput(keys);
+      }
+      if (latestOnlineSnap) {
+        renderer.render(latestOnlineSnap, dt);
       }
     }
-    renderer.render(localEngine.getSnapshot(), dt);
-  } else if (mode === 'online') {
-    const serialized = `${keys.left ? 1 : 0}${keys.right ? 1 : 0}${keys.up ? 1 : 0}${keys.down ? 1 : 0}${keys.jump ? 1 : 0}${keys.attack ? 1 : 0}`;
-    if (serialized !== lastSentInput) {
-      lastSentInput = serialized;
-      net.sendInput(keys);
-    }
-    if (latestOnlineSnap) {
-      renderer.render(latestOnlineSnap, dt);
-    }
+  } catch (err) {
+    console.error('[SnowBros loop error]', err);
+    accumulator = 0;
+  } finally {
+    requestAnimationFrame(frame);
   }
-
-  requestAnimationFrame(frame);
 }
 
 requestAnimationFrame(frame);

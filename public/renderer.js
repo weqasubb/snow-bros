@@ -45,6 +45,7 @@ export class ArcadeRenderer {
   handleEvent(ev) {
     const push = (n, x, y, color, speed = 55, life = 0.45, size = 2) => {
       for (let i = 0; i < n; i++) {
+        if (this.particles.length >= 250) this.particles.shift();
         const ang = (Math.PI * 2 * i) / n + Math.random() * 0.5;
         const spd = speed * (0.45 + Math.random() * 0.85);
         this.particles.push({
@@ -446,6 +447,7 @@ export class ArcadeRenderer {
     ctx.scale(SCALE, SCALE);
     ctx.imageSmoothingEnabled = false;
     ctx.save();
+    try {
 
     if (snap.shake > 0.2) {
       const sx = (Math.random() - 0.5) * snap.shake * 1.2;
@@ -483,6 +485,7 @@ export class ArcadeRenderer {
     // 4. Rolling Snowball Afterimage Trail
     for (const sb of snap.snowballs) {
       if (sb.rolling) {
+        if (this.snowTrail.length >= 80) this.snowTrail.shift();
         this.snowTrail.push({ x: sb.x, y: sb.y - sb.r, r: sb.r, life: 0.16, maxLife: 0.16, golden: sb.kills >= 2 });
       }
     }
@@ -713,7 +716,9 @@ export class ArcadeRenderer {
       this._drawBanner(ctx, 'STAGE CLEAR!', `NEXT: FLOOR ${Math.min(50, snap.stageNum + 1)}`, '#72efdd');
     }
 
-    ctx.restore();
+    } finally {
+      ctx.restore();
+    }
   }
 
   _drawCrescentShot(ctx, s) {

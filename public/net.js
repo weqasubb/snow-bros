@@ -135,7 +135,9 @@ export class SnowNetClient {
         this.handlers.onState?.(msg);
         break;
       case 'reconnect_failed':
+        clearTimeout(this.reconnectTimer);
         this.clearSession();
+        this.handlers.onReconnectFailed?.();
         break;
       case 'left':
         this.clearSession();
@@ -192,6 +194,7 @@ export class SnowNetClient {
   }
 
   leaveRoom() {
+    clearTimeout(this.reconnectTimer);
     this.send({ type: 'leave_room' });
     this.clearSession();
   }
