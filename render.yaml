@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: snow-bros-arcade
+    name: snow-bros-arcade-sg
     runtime: node
     plan: free
     region: singapore
