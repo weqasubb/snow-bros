@@ -66,6 +66,14 @@ populateStages($('stageSelect'));
 populateStages($('onlineStageSelect'));
 
 // Screen mode (WIDE / CLASSIC 4:3) persisted
+const touchBtns = Array.from(document.querySelectorAll('.touch-btn'));
+let cachedBtnRects = null;
+const TOUCH_SLOP = 16; // generous thumb margin in CSS px
+
+function invalidateTouchRects() {
+  cachedBtnRects = null;
+}
+
 let screenMode = localStorage.getItem('snow_screen_mode') === 'classic' ? 'classic' : 'wide';
 function applyScreenMode() {
   appEl.classList.toggle('screen-wide', screenMode === 'wide');
@@ -728,14 +736,6 @@ window.addEventListener('keyup', (e) => {
 
 // === ZERO-LATENCY GEOMETRY-CACHED MULTI-TOUCH CONTROLS ===
 // Eliminates expensive document.elementFromPoint() layout thrashing on every touchmove!
-const touchBtns = Array.from(document.querySelectorAll('.touch-btn'));
-let cachedBtnRects = null;
-const TOUCH_SLOP = 16; // generous thumb margin in CSS px
-
-function invalidateTouchRects() {
-  cachedBtnRects = null;
-}
-
 function getTouchRects() {
   if (cachedBtnRects) return cachedBtnRects;
   cachedBtnRects = touchBtns.map((btn) => {
